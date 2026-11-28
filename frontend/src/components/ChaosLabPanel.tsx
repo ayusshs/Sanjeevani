@@ -649,6 +649,48 @@ export const ChaosLabPanel: React.FC = () => {
             <p className="text-xs text-slate-300">
               <strong className="text-emerald-300">Result:</strong> {comparison.why_changed.join(' ')}
             </p>
+
+            {comparison.affected_patients && comparison.affected_patients.length > 0 && (
+              <div className="rounded-xl bg-slate-950/75 border border-slate-800 overflow-hidden">
+                <div className="px-3.5 py-2 border-b border-slate-800 flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                    Affected Patient Records ({comparison.affected_patients.length})
+                  </span>
+                  <span className="text-[11px] text-slate-400">Before → After</span>
+                </div>
+                <div className="overflow-x-auto max-h-48">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-900 text-slate-400 uppercase text-[10px]">
+                      <tr>
+                        <th className="px-3 py-1.5">Token</th>
+                        <th className="px-3 py-1.5">Patient</th>
+                        <th className="px-3 py-1.5">Wait Change</th>
+                        <th className="px-3 py-1.5">ETA Change</th>
+                        <th className="px-3 py-1.5">What Changed</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {comparison.affected_patients.map((ap) => (
+                        <tr key={ap.queue_entry_id}>
+                          <td className="px-3 py-1.5 font-bold text-white">#{ap.token_number ?? '—'}</td>
+                          <td className="px-3 py-1.5 text-slate-200">{ap.patient_name || 'Patient'}</td>
+                          <td className="px-3 py-1.5 text-amber-300">
+                            {ap.wait_before !== null && ap.wait_before !== undefined ? `${ap.wait_before}m` : 'New'} →{' '}
+                            {ap.wait_after !== null && ap.wait_after !== undefined ? `${ap.wait_after}m` : '—'}
+                          </td>
+                          <td className="px-3 py-1.5 text-slate-300">
+                            {ap.eta_before || 'New'} → {ap.eta_after || '—'}
+                          </td>
+                          <td className="px-3 py-1.5 text-emerald-300">
+                            {ap.change_summary || ap.change_type}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </section>
         )}
 

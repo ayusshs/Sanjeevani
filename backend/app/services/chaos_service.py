@@ -324,10 +324,19 @@ def _compute_affected_patients(
                     "token_number": after_e.get("token_number"),
                     "patient_name": after_e.get("patient_name"),
                     "change_type": "newly_enqueued",
+                    "status_before": "NONE",
+                    "status_after": after_e.get("status"),
                     "wait_before": None,
                     "wait_after": after_e.get("estimated_wait_minutes"),
                     "eta_before": None,
                     "eta_after": after_e.get("estimated_consultation_start_ist"),
+                    "departure_before": None,
+                    "departure_after": after_e.get("recommended_departure_ist"),
+                    "duration_before": None,
+                    "duration_after": after_e.get("predicted_duration_min"),
+                    "travel_before": None,
+                    "travel_after": after_e.get("travel_duration_min"),
+                    "change_summary": "Newly added surge patient",
                 }
             )
             continue
@@ -338,9 +347,34 @@ def _compute_affected_patients(
         dur_a = after_e.get("predicted_duration_min")
         dep_b = before_e.get("recommended_departure_ist")
         dep_a = after_e.get("recommended_departure_ist")
+        eta_b = before_e.get("estimated_consultation_start_ist")
+        eta_a = after_e.get("estimated_consultation_start_ist")
         status_b = before_e.get("status")
         status_a = after_e.get("status")
-        if wait_b != wait_a or dur_b != dur_a or dep_b != dep_a or status_b != status_a:
+        travel_b = before_e.get("travel_duration_min")
+        travel_a = after_e.get("travel_duration_min")
+        src_b = before_e.get("prediction_source")
+        src_a = after_e.get("prediction_source")
+        late_b = bool(before_e.get("is_late") or before_e.get("should_leave_now"))
+        late_a = bool(after_e.get("is_late") or after_e.get("should_leave_now"))
+
+        reasons: list[str] = []
+        if status_b != status_a:
+            reasons.append(f"Status {status_b} -> {status_a}")
+        if wait_b != wait_a:
+            reasons.append(f"Wait {wait_b}m -> {wait_a}m")
+        if dur_b != dur_a:
+            reasons.append(f"Duration {dur_b}m -> {dur_a}m")
+        if travel_b != travel_a:
+            reasons.append(f"Commute {travel_b}m -> {travel_a}m")
+        if dep_b != dep_a:
+            reasons.append(f"Leave {dep_b or '—'} -> {dep_a or '—'}")
+        if src_b != src_a:
+            reasons.append(f"Source -> {src_a}")
+        if late_b != late_a and late_a:
+            reasons.append("Arrival at risk")
+
+        if reasons or eta_b != eta_a:
             affected.append(
                 {
                     "queue_entry_id": qid,
@@ -351,12 +385,18 @@ def _compute_affected_patients(
                     "status_after": status_a,
                     "wait_before": wait_b,
                     "wait_after": wait_a,
-                    "eta_before": before_e.get("estimated_consultation_start_ist"),
-                    "eta_after": after_e.get("estimated_consultation_start_ist"),
+                    "eta_before": eta_b,
+                    "eta_after": eta_a,
                     "departure_before": dep_b,
                     "departure_after": dep_a,
+                    "duration_before": dur_b,
+                    "duration_after": dur_a,
+                    "travel_before": travel_b,
+                    "travel_after": travel_a,
+                    "change_summary": "; ".join(reasons) if reasons else f"ETA {eta_b} -> {eta_a}",
                 }
             )
+    affected.sort(key=lambda x: int(x.get("token_number") or 9999))
     return affected
 
 
@@ -371,11 +411,17 @@ def reset_chaos_session() -> dict[str, Any]:
         base_db.chaos_events.delete_many({})
         _RECENT_REQUESTS.clear()
 
-        # Clone doctors from base clinic into chaos_doctors
+        # Clone doctors from base clinic into chaos_doctors (ensure daytime anchor for coherent IST ETAs)
+        opd_anchor = daytime_anchor_utc(hour_ist=9, minute_ist=45)
+        seed_now = utc_now()
         base_doctors = list(base_db.doctors.find({}))
         for doc in base_doctors:
             cloned = deepcopy(doc)
             cloned["status"] = "AVAILABLE" if cloned.get("status") == "AVAILABLE" else cloned.get("status", "AVAILABLE")
+            if not cloned.get("session_anchor_utc"):
+                cloned["session_anchor_utc"] = opd_anchor
+            if not cloned.get("seeded_at_utc"):
+                cloned["seeded_at_utc"] = seed_now
             sim_db.doctors.insert_one(cloned)
 
         # Clone existing today's appointments and queue entries into sandbox
@@ -566,6 +612,16 @@ def _run_single_scenario_locked(
                         }
                     },
                 )
+                sim_db.appointments.update_one(
+                    {"_id": ObjectId(active_q["appointment_id"])},
+                    {
+                        "$set": {
+                            "predicted_duration_min": new_dur,
+                            "upper_bound_min": round(new_dur + 5.0, 1),
+                            "updated_at": now_dt,
+                        }
+                    },
+                )
                 recalculate_doctor_queue(doc_id, today, notify_eta_changes=True, reason=scenario_id)
                 ops_step_desc = f"Token #{active_q['token_number']} duration extended from {old_dur} min to {new_dur} min"
                 queue_step_desc = f"Downstream consultation start & departure times shifted by +{round(overrun_min)} min"
@@ -655,18 +711,16 @@ def _run_single_scenario_locked(
                     allow_fallback=True,
                 )
                 adjusted_dur = round(max(float(ml_res["predicted_duration_min"]), float(target.get("predicted_duration_min") or 12.0)) + extra_workup, 1)
-                sim_db.queue_entries.update_one(
-                    {"_id": ObjectId(target["id"])},
-                    {
-                        "$set": {
-                            "confirmed_symptom_text": symptom_note,
-                            "predicted_duration_min": adjusted_dur,
-                            "prediction_source": ml_res["prediction_source"],
-                            "prediction_label": ml_res["prediction_label"],
-                            "updated_at": now_dt,
-                        }
-                    },
-                )
+                update_payload = {
+                    "confirmed_symptom_text": symptom_note,
+                    "problem_description": symptom_note,
+                    "predicted_duration_min": adjusted_dur,
+                    "prediction_source": ml_res["prediction_source"],
+                    "prediction_label": ml_res["prediction_label"],
+                    "updated_at": now_dt,
+                }
+                sim_db.queue_entries.update_one({"_id": ObjectId(target["id"])}, {"$set": update_payload})
+                sim_db.appointments.update_one({"_id": ObjectId(target["appointment_id"])}, {"$set": update_payload})
                 recalculate_doctor_queue(doc_id, today, notify_eta_changes=True, reason=scenario_id)
                 ml_step_desc = f"{ml_res['prediction_label']} ({ml_res['prediction_source']})"
                 ops_step_desc = f"Updated Token #{target['token_number']} with missing-reports context (+{round(extra_workup)} min workup)"
@@ -713,9 +767,14 @@ def _run_single_scenario_locked(
                 )
             )[:3]
             for entry in targets:
+                new_dur = round(float(entry.get("predicted_duration_min") or 12.0) + delay_min, 1)
                 sim_db.queue_entries.update_one(
                     {"_id": entry["_id"]},
-                    {"$set": {"predicted_duration_min": round(float(entry.get("predicted_duration_min") or 12.0) + delay_min, 1)}},
+                    {"$set": {"predicted_duration_min": new_dur}},
+                )
+                sim_db.appointments.update_one(
+                    {"_id": ObjectId(entry["appointment_id"])},
+                    {"$set": {"predicted_duration_min": new_dur}},
                 )
             queue = recalculate_doctor_queue(doc_id, today, notify_eta_changes=False, reason=scenario_id)
             for entry in queue:
@@ -738,9 +797,30 @@ def _run_single_scenario_locked(
                 persist=False,
                 allow_fallback=True,
             )
+            waiting_for_fallback = list(
+                sim_db.queue_entries.find(
+                    {"doctor_id": doc_id, "appointment_date": today, "status": {"$in": list(ACTIVE_WAITING_STATUSES)}}
+                )
+            )
+            for entry in waiting_for_fallback:
+                fb = predict_appointment_duration_smart(
+                    features={"doctor_id": doc_id, "department_id": str(doctor.get("department_id") or "")},
+                    appointment_id=entry["appointment_id"],
+                    patient_id=entry["patient_id"],
+                    persist=False,
+                    allow_fallback=True,
+                )
+                fb_update = {
+                    "predicted_duration_min": fb["predicted_duration_min"],
+                    "prediction_source": fb["prediction_source"],
+                    "prediction_label": fb["prediction_label"],
+                    "updated_at": now_dt,
+                }
+                sim_db.queue_entries.update_one({"_id": entry["_id"]}, {"$set": fb_update})
+                sim_db.appointments.update_one({"_id": ObjectId(entry["appointment_id"])}, {"$set": fb_update})
             recalculate_doctor_queue(doc_id, today, notify_eta_changes=False, reason=scenario_id)
             ml_step_desc = f"Simulated ML outage caught cleanly -> returned {fallback_pred['prediction_source']} ({fallback_pred['predicted_duration_min']} min)"
-            ops_step_desc = "Simulated server/ML network timeout mode ENABLED"
+            ops_step_desc = f"Simulated server/ML network timeout mode ENABLED ({len(waiting_for_fallback)} waiting tokens shifted to fallback_estimate)"
             queue_step_desc = "Queue engine stayed operational using deterministic fallback durations without crashing"
             why_changed.append("ML & external network services flagged unreachable; Sanjeevani failed safely to `fallback_estimate` without fabricating confidence.")
 
@@ -796,7 +876,7 @@ def _run_single_scenario_locked(
         "before": before_snapshot,
         "after": after_snapshot,
         "affected_patients_count": len(affected),
-        "affected_patients": affected[:12],
+        "affected_patients": affected[:25],
         "why_changed": why_changed,
         "notification_status": notif_desc,
         "pipeline_breakdown": {

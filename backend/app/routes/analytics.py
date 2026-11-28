@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, current_app, jsonify
 from flask_jwt_extended import jwt_required
 
+from app.config import Config
 from app.db import get_db
 from app.queue_engine.engine import ACTIVE_WAITING_STATUSES
 from app.utils.time_utils import ist_today_str
@@ -43,10 +44,15 @@ def overview():
     paused_doctors = sum(1 for d in doctors if d.get("status") in {"PAUSED", "EMERGENCY"})
     queue_status = "Paused" if paused_doctors > 0 else ("Busy" if len(waiting_entries) >= 8 else "Normal")
 
+    is_demo = bool(current_app.config.get("DEMO_MODE", Config.DEMO_MODE))
     return jsonify(
         {
             "appointment_date": today,
-            "data_label": "Demo simulation — synthetic patient records",
+            "data_label": (
+                "Demo simulation — synthetic patient records"
+                if is_demo
+                else "Live hospital operational metrics"
+            ),
             "total_appointments": len(active_entries),
             "waiting_patients": len(waiting_entries),
             "in_consultation": len(in_consult),

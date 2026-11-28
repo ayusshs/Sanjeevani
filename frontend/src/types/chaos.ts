@@ -49,6 +49,11 @@ export interface ChaosAffectedPatient {
   eta_after?: string | null;
   departure_before?: string | null;
   departure_after?: string | null;
+  duration_before?: number | null;
+  duration_after?: number | null;
+  travel_before?: number | null;
+  travel_after?: number | null;
+  change_summary?: string;
 }
 
 export interface ChaosNotification {

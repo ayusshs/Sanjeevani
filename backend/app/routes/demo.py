@@ -106,11 +106,17 @@ def add_travel_history():
     duration = data.get("duration_minutes")
     if duration is None:
         return jsonify({"error": "duration_minutes is required"}), 400
+    try:
+        duration_val = float(duration)
+    except (TypeError, ValueError):
+        return jsonify({"error": "duration_minutes must be a valid number"}), 400
+    if duration_val < 1.0 or duration_val > 300.0:
+        return jsonify({"error": "duration_minutes must be between 1 and 300"}), 400
 
     record = record_consented_travel(
         patient_id=user_id,
         route_label=str(data.get("route_label") or "Home to Hospital"),
-        duration_minutes=float(duration),
+        duration_minutes=duration_val,
         time_bucket=data.get("time_bucket"),
     )
     return jsonify({"record": record}), 201

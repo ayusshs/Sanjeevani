@@ -72,6 +72,15 @@ def get_model_status() -> dict[str, Any]:
 
     try:
         bundle = load_model_bundle(artifact_path)
+        active_strategy = (
+            "adaptive_ml_model"
+            if adaptive_active
+            else (
+                "historical_average"
+                if valid_records >= 5
+                else "hangu_research_ml_model"
+            )
+        )
         return {
             "model_available": True,
             "model_name": bundle["model_name"],
@@ -80,14 +89,21 @@ def get_model_status() -> dict[str, Any]:
             "artifact_path": artifact_path,
             "metadata_available": Config.ML_METADATA_PATH.exists(),
             "metadata_path": metadata_path,
+            "active_strategy": active_strategy,
             "adaptive_model": adaptive_status,
         }
     except ModelUnavailableError as exc:
+        active_strategy = (
+            "adaptive_ml_model"
+            if adaptive_active
+            else ("historical_average" if valid_records >= 5 else "fallback_estimate")
+        )
         return {
             "model_available": False,
             "error": str(exc),
             "artifact_path": artifact_path,
             "metadata_path": metadata_path,
+            "active_strategy": active_strategy,
             "adaptive_model": adaptive_status,
         }
 

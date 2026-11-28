@@ -216,7 +216,19 @@ describe('OPD Chaos Lab Command Center UI', () => {
         before: baseChaosState.metrics,
         after: afterState.metrics,
         affected_patients_count: 5,
-        affected_patients: [],
+        affected_patients: [
+          {
+            queue_entry_id: 'q1',
+            token_number: 3,
+            patient_name: 'Arjun Nair (Sim)',
+            change_type: 'shifted_or_updated',
+            wait_before: 15,
+            wait_after: 40,
+            eta_before: '10:15 AM',
+            eta_after: '10:40 AM',
+            change_summary: 'Wait 15m -> 40m',
+          },
+        ],
         why_changed: ['Dr. Kavita Deshmukh transitioned to EMERGENCY, adding 25 min overhead.'],
         notification_status: 'Generated 5 simulated patient notifications',
         pipeline_breakdown: {
@@ -255,6 +267,8 @@ describe('OPD Chaos Lab Command Center UI', () => {
     await waitFor(() => expect(triggerSpy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByLabelText('Live Response Comparison')).toBeInTheDocument());
     expect(screen.getByText(/5 Affected Patient\(s\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Affected Patient Records/)).toBeInTheDocument();
+    expect(screen.getByText('Wait 15m -> 40m')).toBeInTheDocument();
     expect(screen.queryByText('Patient Notification Preview')).not.toBeInTheDocument();
   });
 

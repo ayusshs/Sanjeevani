@@ -95,6 +95,7 @@ def transcribe_audio():
         return jsonify(
             {
                 "transcription_available": False,
+                "transcript": "",
                 "text": "",
                 "message": "Audio transcription service unavailable. Please type your description below.",
             }
@@ -228,11 +229,32 @@ def update_appointment(appointment_id: str):
     if data.get("arrival_buffer_min") is not None:
         updates["arrival_buffer_min"] = max(0, int(data["arrival_buffer_min"]))
     if data.get("confirmed_symptom_text") is not None or data.get("problem_description") is not None:
+        from app.services.ml_service import predict_appointment_duration_smart
+
         symptom = " ".join(
             str(data.get("confirmed_symptom_text") or data.get("problem_description") or "").split()
         )[:1000]
         updates["confirmed_symptom_text"] = symptom
         updates["problem_description"] = symptom
+        pred = predict_appointment_duration_smart(
+            features={
+                "doctor_id": appt["doctor_id"],
+                "department_id": appt.get("department_id", ""),
+                "visit_type": appt.get("visit_type", "appointment"),
+                "visit_no": appt.get("visit_no", 1),
+                "confirmed_symptom_text": symptom,
+            },
+            appointment_id=appointment_id,
+            patient_id=appt["patient_id"],
+            persist=True,
+            allow_fallback=True,
+        )
+        updates["predicted_duration_min"] = pred["predicted_duration_min"]
+        updates["lower_bound_min"] = pred["lower_bound_min"]
+        updates["upper_bound_min"] = pred["upper_bound_min"]
+        updates["model_version"] = pred["model_version"]
+        updates["prediction_source"] = pred.get("prediction_source")
+        updates["prediction_label"] = pred.get("prediction_label")
 
     db.appointments.update_one({"_id": ObjectId(appointment_id)}, {"$set": updates})
     db.queue_entries.update_one({"appointment_id": appointment_id}, {"$set": updates})

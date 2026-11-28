@@ -83,6 +83,21 @@ def test_all_ten_scenarios_isolate_real_records_and_notifications(chaos_client):
         assert comp["pipeline_breakdown"]["rule_based_queue_recalculation"]
         assert comp["pipeline_breakdown"]["operational_event_processing"]
         assert comp["pipeline_breakdown"]["notification_delivery"]
+        if sid in {
+            "doctor_suddenly_unavailable",
+            "unexpected_doctor_break",
+            "consultation_duration_overrun",
+            "unexpected_traffic_congestion",
+            "patient_no_show_late",
+            "patient_missing_reports",
+            "unexpected_patient_surge",
+            "diagnostic_report_delay",
+            "server_network_failure",
+            "staff_coordination_conflict",
+        }:
+            assert comp["affected_patients_count"] > 0, f"Expected affected_patients > 0 for {sid}"
+            assert len(comp["affected_patients"]) == min(comp["affected_patients_count"], len(comp["affected_patients"]))
+            assert comp["affected_patients"][0].get("change_summary")
         for n in comp["generated_notifications"]:
             assert n["is_simulated"] is True
             assert n["delivery_mode"] == "simulated_sandbox_delivery"

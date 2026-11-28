@@ -204,6 +204,10 @@ def test_real_operational_mode_bootstraps_clinic_without_synthetic_patients():
         health = real_client.get("/api/health").get_json()
         assert health["demo_mode"] is False
         assert health["ml"]["model_available"] is True
+        assert health["ml"]["active_strategy"] in {"hangu_research_ml_model", "historical_average", "adaptive_ml_model"}
+
+        analytics = real_client.get("/api/analytics/overview").get_json()
+        assert analytics["data_label"] == "Live hospital operational metrics"
 
         # Built frontend SPA is served when frontend/dist exists
         spa = real_client.get("/")
