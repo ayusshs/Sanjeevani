@@ -255,7 +255,7 @@ describe('OPD Chaos Lab Command Center UI', () => {
     await waitFor(() => expect(triggerSpy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByLabelText('Live Response Comparison')).toBeInTheDocument());
     expect(screen.getByText(/5 Affected Patient\(s\)/)).toBeInTheDocument();
-    expect(screen.getByText('Doctor Temporarily Unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('Patient Notification Preview')).not.toBeInTheDocument();
   });
 
   it('supports switching to Perfect Storm mode and triggering the 5-stage sequence', async () => {

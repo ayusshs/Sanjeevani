@@ -3,7 +3,6 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
-  Bell,
   CheckCircle2,
   Clock,
   Flame,
@@ -79,7 +78,7 @@ export const ChaosLabPanel: React.FC = () => {
     'doctor_suddenly_unavailable',
     'unexpected_traffic_congestion',
   ]);
-  const [viewTab, setViewTab] = useState<'live' | 'timeline'>('live');
+  const [viewTab, setViewTab] = useState<'queue' | 'timeline'>('queue');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -109,11 +108,9 @@ export const ChaosLabPanel: React.FC = () => {
       loadState();
     };
     socket.on('chaos_lab_updated', onChaosUpdate);
-    socket.on('chaos_notification_generated', onChaosUpdate);
     socket.on('chaos_queue_updated', onChaosUpdate);
     return () => {
       socket.off('chaos_lab_updated', onChaosUpdate);
-      socket.off('chaos_notification_generated', onChaosUpdate);
       socket.off('chaos_queue_updated', onChaosUpdate);
     };
   }, [loadState]);
@@ -143,7 +140,7 @@ export const ChaosLabPanel: React.FC = () => {
       setComparison(res.comparison);
       setBanner({
         type: 'ok',
-        text: `${scenario.name} handled (${res.comparison.event_id}) — ${res.comparison.affected_patients_count} queue item(s) updated.`,
+        text: `${scenario.name} simulated — ${res.comparison.affected_patients_count} queue item(s) recalculated.`,
       });
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
@@ -167,7 +164,7 @@ export const ChaosLabPanel: React.FC = () => {
       setComparison(res.comparison);
       setBanner({
         type: 'ok',
-        text: `Ran ${batch.length} simultaneous disruptions (${res.comparison.event_id}).`,
+        text: `Ran ${batch.length} disruptions together — ${res.comparison.affected_patients_count} patient(s) updated.`,
       });
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
@@ -186,7 +183,7 @@ export const ChaosLabPanel: React.FC = () => {
       setComparison(res.comparison);
       setBanner({
         type: 'ok',
-        text: `Perfect Storm 5-stage sequence completed (${res.comparison.event_id}).`,
+        text: `Perfect Storm completed (${res.comparison.affected_patients_count} patient(s) updated).`,
       });
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
@@ -212,12 +209,12 @@ export const ChaosLabPanel: React.FC = () => {
         const res = await chaosApi.recover();
         setState(res.state);
         setComparison(res.comparison);
-        setBanner({ type: 'ok', text: 'Recovery complete: doctors restored & queues stabilized.' });
+        setBanner({ type: 'ok', text: 'Doctors restored and OPD queue stabilized.' });
       } else {
         const res = await chaosApi.reset();
         setState(res.state);
         setComparison(null);
-        setBanner({ type: 'ok', text: 'Sandbox reset to clean baseline.' });
+        setBanner({ type: 'ok', text: 'Sandbox reset to baseline.' });
       }
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
@@ -243,24 +240,24 @@ export const ChaosLabPanel: React.FC = () => {
   if (!state) {
     return (
       <div className="rounded-2xl bg-[#0B1220] border border-slate-800 p-8 text-center text-slate-300 text-sm">
-        Initializing OPD Chaos Lab sandbox...
+        Loading OPD Chaos Lab...
       </div>
     );
   }
 
-  const { session, metrics, doctors, queue, notifications, events } = state;
+  const { session, metrics, doctors, queue, events } = state;
   const isPaused = session.status === 'PAUSED';
   const isDegraded = session.status === 'DEGRADED' || session.outage_mode;
 
   return (
     <div className="rounded-2xl bg-[#0B1220] text-slate-100 border border-slate-800 shadow-xl overflow-hidden">
-      {/* HEADER + CONTROLS */}
+      {/* HEADER + QUICK CONTROLS */}
       <div className="bg-gradient-to-r from-[#0F172A] via-[#0F2426] to-[#0B1220] border-b border-slate-800 px-5 sm:px-6 py-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                <ShieldCheck className="w-3.5 h-3.5" /> Isolated Sandbox
+                <ShieldCheck className="w-3.5 h-3.5" /> Safe Sandbox
               </span>
               <span
                 className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase border ${
@@ -321,7 +318,7 @@ export const ChaosLabPanel: React.FC = () => {
               onClick={() => handleLifecycleControl('recover')}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-xs font-semibold disabled:opacity-50"
             >
-              <RefreshCw className="w-3.5 h-3.5" /> Recover
+              <RefreshCw className="w-3.5 h-3.5" /> Recover All
             </button>
 
             <button
@@ -335,11 +332,11 @@ export const ChaosLabPanel: React.FC = () => {
           </div>
         </div>
 
-        {/* CLEAN 4-METRIC KPI STRIP */}
+        {/* 4 SIMPLE KPI NUMBERS */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="rounded-xl bg-slate-900/90 border border-slate-800 px-3.5 py-2.5 flex items-center justify-between gap-2">
             <div>
-              <p className="text-[11px] text-slate-400">Active Patients</p>
+              <p className="text-[11px] text-slate-400">Patients in Queue</p>
               <p className="text-lg font-extrabold text-white">{metrics.active_patients}</p>
             </div>
             <Users className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -347,9 +344,9 @@ export const ChaosLabPanel: React.FC = () => {
 
           <div className="rounded-xl bg-slate-900/90 border border-slate-800 px-3.5 py-2.5 flex items-center justify-between gap-2">
             <div>
-              <p className="text-[11px] text-slate-400">Doctors Operational</p>
+              <p className="text-[11px] text-slate-400">Doctors Available</p>
               <p className="text-lg font-extrabold text-white">
-                {metrics.doctors_available}/{doctors.length || metrics.doctors_available}
+                {metrics.doctors_available} / {doctors.length || metrics.doctors_available}
               </p>
             </div>
             <Stethoscope className="w-4 h-4 text-teal-400 shrink-0" />
@@ -357,22 +354,18 @@ export const ChaosLabPanel: React.FC = () => {
 
           <div className="rounded-xl bg-slate-900/90 border border-slate-800 px-3.5 py-2.5 flex items-center justify-between gap-2">
             <div>
-              <p className="text-[11px] text-slate-400">Queue &amp; Avg Wait</p>
-              <p className="text-sm font-bold text-white">
-                {metrics.queue_status} • {metrics.estimated_waiting_time_min}m
-              </p>
+              <p className="text-[11px] text-slate-400">Average Wait</p>
+              <p className="text-lg font-extrabold text-white">{metrics.estimated_waiting_time_min} min</p>
             </div>
             <Activity className="w-4 h-4 text-amber-400 shrink-0" />
           </div>
 
           <div className="rounded-xl bg-slate-900/90 border border-slate-800 px-3.5 py-2.5 flex items-center justify-between gap-2">
             <div>
-              <p className="text-[11px] text-slate-400">Disruptions • Sim Alerts</p>
-              <p className="text-sm font-bold text-white">
-                {session.active_disruption_count} active • {metrics.notifications_total} alerts
-              </p>
+              <p className="text-[11px] text-slate-400">Queue Status</p>
+              <p className="text-sm font-bold text-white">{metrics.queue_status}</p>
             </div>
-            <Bell className="w-4 h-4 text-sky-400 shrink-0" />
+            <Zap className="w-4 h-4 text-sky-400 shrink-0" />
           </div>
         </div>
       </div>
@@ -396,7 +389,7 @@ export const ChaosLabPanel: React.FC = () => {
           </div>
         )}
 
-        {/* FOCUSED SCENARIO LAUNCHER (SIMPLE FOR JUDGES) */}
+        {/* STEP 1: PICK & RUN A DISRUPTION */}
         <section className="rounded-2xl bg-slate-900/80 border border-slate-800 p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex flex-wrap rounded-xl bg-slate-950 p-1 border border-slate-800 gap-1">
@@ -410,9 +403,7 @@ export const ChaosLabPanel: React.FC = () => {
                   type="button"
                   onClick={() => setSimMode(id as ChaosSimulationMode)}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                    simMode === id
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-800'
+                    simMode === id ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-slate-800'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" /> {label}
@@ -421,31 +412,31 @@ export const ChaosLabPanel: React.FC = () => {
             </div>
 
             <span className="text-[11px] text-slate-400">
-              Engine: <strong className="text-slate-200">{metrics.live_prediction_status}</strong>
+              Active Disruptions: <strong className="text-white">{session.active_disruption_count}</strong>
             </span>
           </div>
 
           {simMode === 'perfect_storm' ? (
             <div className="rounded-xl bg-rose-950/25 border border-rose-500/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1.5">
-                <p className="text-sm font-bold text-white">5-Stage Hospital Cascade Stress Test</p>
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-white">Run Full 5-Stage Hospital Stress Test</p>
                 <p className="text-xs text-rose-200/90 flex flex-wrap items-center gap-1.5">
-                  <span>1. Patient Surge (+3)</span>
+                  <span>1. Patient Surge</span>
                   <ArrowRight className="w-3 h-3" />
                   <span>2. Doctor Unavailable</span>
                   <ArrowRight className="w-3 h-3" />
-                  <span>3. Traffic (+25m)</span>
+                  <span>3. Traffic Delay</span>
                   <ArrowRight className="w-3 h-3" />
-                  <span>4. Overrun (+15m)</span>
+                  <span>4. Overrun</span>
                   <ArrowRight className="w-3 h-3" />
-                  <span>5. Lab Delay (+12m)</span>
+                  <span>5. Lab Delay</span>
                 </p>
               </div>
               <button
                 type="button"
                 disabled={busyId !== null || isPaused}
                 onClick={handlePerfectStorm}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shrink-0 disabled:opacity-40"
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shrink-0 disabled:opacity-40"
               >
                 <Flame className="w-4 h-4" />
                 {busyId === 'perfect_storm' ? 'Running...' : 'Unleash Perfect Storm (5 Stages)'}
@@ -453,7 +444,7 @@ export const ChaosLabPanel: React.FC = () => {
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-              {/* LEFT: Clean Categorized Selector Pills */}
+              {/* LEFT: Categorized Scenario Pills */}
               <div className="lg:col-span-7 space-y-3">
                 {groupedScenarios.map((group) => (
                   <div key={group.category} className="space-y-1.5">
@@ -487,9 +478,7 @@ export const ChaosLabPanel: React.FC = () => {
                                 : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700'
                             }`}
                           >
-                            <span
-                              className={`w-2 h-2 rounded-full shrink-0 ${SEVERITY_DOT[scenario.severity]}`}
-                            />
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${SEVERITY_DOT[scenario.severity]}`} />
                             <span>{scenario.name}</span>
                           </button>
                         );
@@ -499,19 +488,14 @@ export const ChaosLabPanel: React.FC = () => {
                 ))}
               </div>
 
-              {/* RIGHT: Single Focused Action Card */}
+              {/* RIGHT: Clean Action Card */}
               <div className="lg:col-span-5 rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-3">
                 {simMode === 'single' && activeScenario ? (
                   <>
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                          Selected Scenario
-                        </p>
-                        <h3 className="text-sm font-bold text-white mt-0.5">{activeScenario.name}</h3>
-                      </div>
+                      <h3 className="text-sm font-bold text-white">{activeScenario.name}</h3>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border shrink-0 ${
                           SEVERITY_PILL[activeScenario.severity]
                         }`}
                       >
@@ -520,9 +504,6 @@ export const ChaosLabPanel: React.FC = () => {
                     </div>
 
                     <p className="text-xs text-slate-300 leading-relaxed">{activeScenario.description}</p>
-                    <p className="text-[11px] text-emerald-300 bg-emerald-950/40 border border-emerald-900/50 rounded-lg px-2.5 py-2">
-                      <strong>System Response:</strong> {activeScenario.expected_response}
-                    </p>
 
                     <div className="space-y-2">
                       {Object.entries(activeScenario.default_params).map(([key]) => {
@@ -553,9 +534,7 @@ export const ChaosLabPanel: React.FC = () => {
                                 min={cfg.min}
                                 max={cfg.max}
                                 value={Number(val)}
-                                onChange={(e) =>
-                                  setScenarioParam(activeScenario.id, key, Number(e.target.value))
-                                }
+                                onChange={(e) => setScenarioParam(activeScenario.id, key, Number(e.target.value))}
                                 className="w-20 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white text-right"
                               />
                             )}
@@ -571,21 +550,16 @@ export const ChaosLabPanel: React.FC = () => {
                       className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-40"
                     >
                       <Zap className="w-3.5 h-3.5" />
-                      {busyId === activeScenario.id ? 'Executing...' : 'Trigger'}
+                      {busyId === activeScenario.id ? 'Running...' : 'Trigger'}
                     </button>
                   </>
                 ) : (
                   <div className="space-y-3">
-                    <div>
-                      <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                        Multi-Failure Batch
-                      </p>
-                      <h3 className="text-sm font-bold text-white mt-0.5">
-                        {selectedMultiIds.length} Disruption(s) Selected
-                      </h3>
-                    </div>
+                    <h3 className="text-sm font-bold text-white">
+                      {selectedMultiIds.length} Disruption(s) Selected
+                    </h3>
                     <p className="text-xs text-slate-400">
-                      Toggle scenario pills on the left to test overlapping hospital failures simultaneously.
+                      Pick scenarios on the left and run them together to see combined queue impact.
                     </p>
                     <button
                       type="button"
@@ -594,9 +568,7 @@ export const ChaosLabPanel: React.FC = () => {
                       className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold disabled:opacity-40"
                     >
                       <Layers className="w-3.5 h-3.5" />
-                      {busyId === 'multi'
-                        ? 'Executing Batch...'
-                        : `Execute Selected (${selectedMultiIds.length})`}
+                      {busyId === 'multi' ? 'Running...' : `Run Selected (${selectedMultiIds.length})`}
                     </button>
                   </div>
                 )}
@@ -605,7 +577,7 @@ export const ChaosLabPanel: React.FC = () => {
           )}
         </section>
 
-        {/* COMPACT BEFORE / AFTER COMPARISON */}
+        {/* STEP 2: BEFORE & AFTER IMPACT */}
         {comparison && (
           <section
             aria-label="Live Response Comparison"
@@ -613,9 +585,7 @@ export const ChaosLabPanel: React.FC = () => {
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-[11px] font-bold text-emerald-400">
-                  {comparison.event_id}
-                </span>
+                <span className="font-mono text-[11px] font-bold text-emerald-400">{comparison.event_id}</span>
                 <h3 className="text-sm font-bold text-white">{comparison.scenario_name}</h3>
               </div>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
@@ -650,13 +620,12 @@ export const ChaosLabPanel: React.FC = () => {
                     comparison.after.recommended_departure_ist,
                 },
                 {
-                  label: 'Consult Duration • Alerts',
+                  label: 'Avg Consult Duration',
                   before: `${comparison.before.predicted_consultation_time_min}m`,
-                  after: `${comparison.after.predicted_consultation_time_min}m (+${comparison.generated_notifications.length})`,
+                  after: `${comparison.after.predicted_consultation_time_min}m`,
                   changed:
                     comparison.before.predicted_consultation_time_min !==
-                      comparison.after.predicted_consultation_time_min ||
-                    comparison.generated_notifications.length > 0,
+                    comparison.after.predicted_consultation_time_min,
                 },
               ].map((m) => (
                 <div
@@ -678,22 +647,22 @@ export const ChaosLabPanel: React.FC = () => {
             </div>
 
             <p className="text-xs text-slate-300">
-              <strong className="text-emerald-300">Impact:</strong> {comparison.why_changed.join(' ')}
+              <strong className="text-emerald-300">Result:</strong> {comparison.why_changed.join(' ')}
             </p>
           </section>
         )}
 
-        {/* CLEAN 2-TAB OBSERVABILITY (QUEUE + NOTIFICATIONS vs TIMELINE + LAYER LOG) */}
+        {/* STEP 3: FULL-WIDTH SIMULATED QUEUE OR TIMELINE */}
         <div className="space-y-3">
           <div className="inline-flex rounded-xl bg-slate-900 p-1 border border-slate-800 gap-1">
             <button
               type="button"
-              onClick={() => setViewTab('live')}
+              onClick={() => setViewTab('queue')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                viewTab === 'live' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white'
+                viewTab === 'queue' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Live Queue &amp; Patient Alerts ({notifications.length})
+              Simulated Queue ({queue.length})
             </button>
             <button
               type="button"
@@ -702,85 +671,55 @@ export const ChaosLabPanel: React.FC = () => {
                 viewTab === 'timeline' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Event Timeline &amp; Architecture Trace ({events.length})
+              Event Log ({events.length})
             </button>
           </div>
 
-          {viewTab === 'live' ? (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div className="lg:col-span-7 rounded-2xl bg-slate-900/90 border border-slate-800 overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                    Simulated Queue ({queue.length})
-                  </h3>
-                  <span className="text-[11px] text-slate-400">Real Queue Engine</span>
-                </div>
-                <div className="overflow-x-auto max-h-64">
-                  <table className="w-full text-xs text-left">
-                    <thead className="bg-slate-950 text-slate-400 uppercase sticky top-0">
-                      <tr>
-                        <th className="px-3 py-2">Token</th>
-                        <th className="px-3 py-2">Patient</th>
-                        <th className="px-3 py-2">Status</th>
-                        <th className="px-3 py-2">Wait</th>
-                        <th className="px-3 py-2">ETA / Leave</th>
+          {viewTab === 'queue' ? (
+            <div className="rounded-2xl bg-slate-900/90 border border-slate-800 overflow-hidden">
+              <div className="overflow-x-auto max-h-72">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-950 text-slate-400 uppercase sticky top-0">
+                    <tr>
+                      <th className="px-4 py-2.5">Token</th>
+                      <th className="px-4 py-2.5">Patient</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5">Est. Wait</th>
+                      <th className="px-4 py-2.5">Consultation ETA</th>
+                      <th className="px-4 py-2.5">Leave Home</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/80">
+                    {queue.map((entry) => (
+                      <tr key={entry.id}>
+                        <td className="px-4 py-2.5 font-bold text-white">#{entry.token_number}</td>
+                        <td className="px-4 py-2.5 text-slate-200">{entry.patient_name}</td>
+                        <td className="px-4 py-2.5">
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-slate-200">
+                            {entry.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-amber-300 font-semibold">
+                          {entry.estimated_wait_minutes !== null && entry.estimated_wait_minutes !== undefined
+                            ? `${Math.round(entry.estimated_wait_minutes)} min`
+                            : '—'}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-200">
+                          {entry.estimated_consultation_start_ist || '—'}
+                        </td>
+                        <td className="px-4 py-2.5 text-emerald-300">
+                          {entry.recommended_departure_ist || '—'}
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/80">
-                      {queue.map((entry) => (
-                        <tr key={entry.id}>
-                          <td className="px-3 py-2 font-bold text-white">#{entry.token_number}</td>
-                          <td className="px-3 py-2 text-slate-200">{entry.patient_name}</td>
-                          <td className="px-3 py-2">
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-slate-200">
-                              {entry.status}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2 text-amber-300 font-semibold">
-                            {entry.estimated_wait_minutes !== null && entry.estimated_wait_minutes !== undefined
-                              ? `${Math.round(entry.estimated_wait_minutes)}m`
-                              : '—'}
-                          </td>
-                          <td className="px-3 py-2 text-slate-300">
-                            {entry.estimated_consultation_start_ist || '—'}
-                            {entry.recommended_departure_ist ? ` (Leave ${entry.recommended_departure_ist})` : ''}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              <div className="lg:col-span-5 rounded-2xl bg-slate-900/90 border border-slate-800 overflow-hidden flex flex-col">
-                <div className="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                    Patient Notification Preview
-                  </h3>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
-                    Sandbox Only
-                  </span>
-                </div>
-                <div className="p-3 space-y-2 overflow-y-auto max-h-64">
-                  {notifications.length === 0 ? (
-                    <p className="text-xs text-slate-400 text-center py-6">
-                      Trigger a scenario to preview generated patient notifications.
-                    </p>
-                  ) : (
-                    notifications.map((n) => (
-                      <div key={n.id} className="rounded-xl bg-slate-950/80 border border-slate-800 p-2.5 space-y-1">
-                        <p className="text-xs font-bold text-white">{n.title}</p>
-                        <p className="text-[11px] text-slate-300 leading-relaxed">{n.message}</p>
-                      </div>
-                    ))
-                  )}
-                </div>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
           ) : (
             <div className="rounded-2xl bg-slate-900/90 border border-slate-800 overflow-hidden divide-y divide-slate-800 max-h-72 overflow-y-auto">
               {events.map((ev) => (
-                <div key={ev.event_id} className="p-3.5 space-y-1.5 text-xs">
+                <div key={ev.event_id} className="p-3.5 space-y-1 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-[11px] font-bold text-emerald-400">{ev.event_id}</span>
@@ -794,9 +733,6 @@ export const ChaosLabPanel: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-slate-300">{ev.why_changed?.[0]}</p>
-                  <p className="text-[11px] text-slate-400">
-                    ML: {ev.pipeline_breakdown?.ml_prediction} • Queue: {ev.pipeline_breakdown?.rule_based_queue_recalculation}
-                  </p>
                 </div>
               ))}
             </div>
