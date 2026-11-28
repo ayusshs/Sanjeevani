@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import Any
 
 from app.config import Config
-from app.db import get_db
+from app.db import get_db, is_simulation_active
 from app.socket_events.events import emit_event
 from app.utils.time_utils import serialize_doc, utc_now
 
@@ -24,6 +24,10 @@ NOTIFICATION_TYPES = {
     "arrival_reminder",
     "consultation_started",
     "consultation_completed",
+    "traffic_alert",
+    "arrival_risk",
+    "diagnostic_delay",
+    "chaos_recovery",
 }
 
 
@@ -75,6 +79,7 @@ def create_notification(
         if existing:
             return None
 
+    sim_mode = is_simulation_active()
     doc = {
         "user_id": str(user_id),
         "type": notif_type,
@@ -83,12 +88,23 @@ def create_notification(
         "metadata": metadata or {},
         "dedup_key": dedup_key,
         "is_read": False,
-        "channels": ["in_app", "socket_io"] + (["fcm"] if _fcm_transport.enabled else []),
+        "is_simulated": sim_mode,
+        "delivery_mode": "simulated_sandbox_delivery" if sim_mode else "live_delivery",
+        "channels": (
+            ["simulated_sandbox", "chaos_socket_io"]
+            if sim_mode
+            else (["in_app", "socket_io"] + (["fcm"] if _fcm_transport.enabled else []))
+        ),
         "created_at": now,
     }
     res = db.notifications.insert_one(doc)
     doc["_id"] = res.inserted_id
     serialized = serialize_doc(doc)
+
+    if sim_mode:
+        # Never send simulated notifications to real patient user rooms or FCM
+        emit_event("chaos_notification_generated", serialized)
+        return serialized
 
     emit_event("notification_created", serialized, room=f"user:{user_id}")
     _fcm_transport.send(str(user_id), title, message, serialized)

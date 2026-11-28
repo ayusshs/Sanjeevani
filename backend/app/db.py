@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import logging
-from typing import Any
+from typing import Any, Iterator
 
 import certifi
 import mongomock
@@ -17,6 +19,8 @@ logger = logging.getLogger(__name__)
 _client: Any = None
 _db: Database | None = None
 _using_mock: bool = False
+_sim_db_ctx: ContextVar[Any] = ContextVar("sanjeevani_sim_db", default=None)
+_sim_outage_ctx: ContextVar[bool] = ContextVar("sanjeevani_sim_outage", default=False)
 
 
 REQUIRED_COLLECTIONS = [
@@ -78,11 +82,44 @@ def init_db(config: type[Config] | None = None, force_mock: bool = False) -> Dat
 
 
 def get_db() -> Database:
-    """Return active database handle, initializing if needed."""
+    """Return active database handle (or scoped Chaos Lab sandbox DB when inside simulation context)."""
+    override = _sim_db_ctx.get()
+    if override is not None:
+        return override
     global _db
     if _db is None:
         return init_db()
     return _db
+
+
+def get_base_db() -> Database:
+    """Always return the underlying real operational MongoDB handle."""
+    global _db
+    if _db is None:
+        return init_db()
+    return _db
+
+
+def is_simulation_active() -> bool:
+    """Return True when executing inside an isolated Chaos Lab simulation context."""
+    return _sim_db_ctx.get() is not None
+
+
+def is_simulated_outage_active() -> bool:
+    """Return True when the simulated server/ML outage flag is enabled for the active execution."""
+    return bool(_sim_outage_ctx.get())
+
+
+@contextmanager
+def simulation_db_context(sim_db: Any, outage_active: bool = False) -> Iterator[None]:
+    """Temporarily route get_db() to the isolated Chaos Lab sandbox proxy."""
+    db_token = _sim_db_ctx.set(sim_db)
+    outage_token = _sim_outage_ctx.set(bool(outage_active))
+    try:
+        yield
+    finally:
+        _sim_outage_ctx.reset(outage_token)
+        _sim_db_ctx.reset(db_token)
 
 
 def is_using_mock_db() -> bool:

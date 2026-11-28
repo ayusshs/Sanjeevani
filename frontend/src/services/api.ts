@@ -64,6 +64,22 @@ export const predictionsApi = {
     api.post('/predictions/retrain', { force: true, sync }).then((r) => r.data),
 };
 
+export const chaosApi = {
+  getState: () => api.get('/chaos/state').then((r) => r.data),
+  trigger: (scenarioId: string, params: Record<string, unknown> = {}, requestId?: string) =>
+    api.post('/chaos/trigger', { scenario_id: scenarioId, params, request_id: requestId }).then((r) => r.data),
+  runMultiple: (
+    scenarios: Array<{ scenario_id: string; params: Record<string, unknown> }>,
+    requestId?: string
+  ) => api.post('/chaos/run-multiple', { scenarios, request_id: requestId }).then((r) => r.data),
+  perfectStorm: (requestId?: string) =>
+    api.post('/chaos/perfect-storm', { request_id: requestId }).then((r) => r.data),
+  pause: () => api.post('/chaos/pause').then((r) => r.data),
+  resume: () => api.post('/chaos/resume').then((r) => r.data),
+  recover: () => api.post('/chaos/recover').then((r) => r.data),
+  reset: () => api.post('/chaos/reset').then((r) => r.data),
+};
+
 export const travelApi = {
   estimateFromLocation: (originLat: number, originLng: number, hospitalId?: string) =>
     api

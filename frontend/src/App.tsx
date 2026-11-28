@@ -16,6 +16,7 @@ export function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/staff" element={<StaffConsolePage />} />
+            <Route path="/admin/chaos-lab" element={<StaffConsolePage initialTab="chaos-lab" />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </MainLayout>

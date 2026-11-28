@@ -1,0 +1,159 @@
+"""Comprehensive tests for OPD Chaos Lab isolated sandbox stress-testing engine."""
+
+from __future__ import annotations
+
+import pytest
+
+
+@pytest.fixture()
+def chaos_client():
+    from app.config import Config
+    from app.factory import create_app
+
+    class ChaosTestConfig(Config):
+        DEMO_MODE = True
+        AUTO_BOOTSTRAP_CLINIC = True
+
+    app = create_app(config_class=ChaosTestConfig, force_mock_db=True, seed_on_start=True)
+    app.config["TESTING"] = True
+    with app.test_client() as test_client:
+        yield test_client
+
+
+def _login(client, email: str, password: str = "Demo@123") -> dict[str, str]:
+    res = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert res.status_code == 200
+    return {"Authorization": f"Bearer {res.get_json()['access_token']}"}
+
+
+def test_chaos_lab_role_authorization_and_state_catalog(chaos_client):
+    # Unauthenticated & patient blocked
+    assert chaos_client.get("/api/chaos/state").status_code == 401
+    p_hdrs = _login(chaos_client, "patient@sanjeevani.demo")
+    assert chaos_client.get("/api/chaos/state", headers=p_hdrs).status_code == 403
+    assert (
+        chaos_client.post(
+            "/api/chaos/trigger",
+            json={"scenario_id": "doctor_suddenly_unavailable"},
+            headers=p_hdrs,
+        ).status_code
+        == 403
+    )
+
+    # Admin accesses full catalog & sandbox state
+    a_hdrs = _login(chaos_client, "admin@sanjeevani.demo")
+    state_res = chaos_client.get("/api/chaos/state", headers=a_hdrs)
+    assert state_res.status_code == 200
+    data = state_res.get_json()
+    assert len(data["scenarios"]) == 10
+    assert {s["category"] for s in data["scenarios"]} == {
+        "Doctor Availability",
+        "Patient Arrival",
+        "Hospital Capacity",
+        "Technical Resilience",
+    }
+    assert len(data["perfect_storm_sequence"]) == 5
+    assert data["metrics"]["active_patients"] > 0
+
+
+def test_all_ten_scenarios_isolate_real_records_and_notifications(chaos_client):
+    from app.db import get_base_db
+
+    base_db = get_base_db()
+    real_appt_count_before = base_db.appointments.count_documents({})
+    real_notif_count_before = base_db.notifications.count_documents({})
+    real_doc_statuses_before = {str(d["_id"]): d["status"] for d in base_db.doctors.find({})}
+
+    a_hdrs = _login(chaos_client, "admin@sanjeevani.demo")
+    state = chaos_client.get("/api/chaos/state", headers=a_hdrs).get_json()
+    scenario_ids = [s["id"] for s in state["scenarios"]]
+
+    for sid in scenario_ids:
+        res = chaos_client.post(
+            "/api/chaos/trigger",
+            json={"scenario_id": sid, "request_id": f"req-{sid}"},
+            headers=a_hdrs,
+        )
+        assert res.status_code == 200, f"Scenario {sid} failed: {res.get_json()}"
+        payload = res.get_json()
+        assert payload["duplicate_ignored"] is False
+        comp = payload["comparison"]
+        assert comp["event_id"].startswith("SIM-")
+        assert comp["pipeline_breakdown"]["ml_prediction"]
+        assert comp["pipeline_breakdown"]["rule_based_queue_recalculation"]
+        assert comp["pipeline_breakdown"]["operational_event_processing"]
+        assert comp["pipeline_breakdown"]["notification_delivery"]
+        for n in comp["generated_notifications"]:
+            assert n["is_simulated"] is True
+            assert n["delivery_mode"] == "simulated_sandbox_delivery"
+
+    # Duplicate request_id safely deduplicated
+    dup_res = chaos_client.post(
+        "/api/chaos/trigger",
+        json={"scenario_id": "doctor_suddenly_unavailable", "request_id": "req-doctor_suddenly_unavailable"},
+        headers=a_hdrs,
+    )
+    assert dup_res.status_code == 200
+    assert dup_res.get_json()["duplicate_ignored"] is True
+
+    # Real operational MongoDB records & real patient notifications remained untouched
+    assert base_db.appointments.count_documents({}) == real_appt_count_before
+    assert base_db.notifications.count_documents({}) == real_notif_count_before
+    real_doc_statuses_after = {str(d["_id"]): d["status"] for d in base_db.doctors.find({})}
+    assert real_doc_statuses_after == real_doc_statuses_before
+
+
+def test_multiple_failures_perfect_storm_pause_resume_recover_and_reset(chaos_client):
+    a_hdrs = _login(chaos_client, "admin@sanjeevani.demo")
+
+    # Multiple failures
+    multi_res = chaos_client.post(
+        "/api/chaos/run-multiple",
+        json={
+            "scenarios": [
+                {"scenario_id": "unexpected_doctor_break", "params": {"duration_min": 20}},
+                {"scenario_id": "unexpected_traffic_congestion", "params": {"extra_travel_minutes": 30}},
+            ]
+        },
+        headers=a_hdrs,
+    )
+    assert multi_res.status_code == 200
+    multi_comp = multi_res.get_json()["comparison"]
+    assert multi_comp["affected_patients_count"] > 0
+    assert multi_comp["after"]["estimated_waiting_time_min"] > multi_comp["before"]["estimated_waiting_time_min"]
+
+    # Pause blocks triggers cleanly -> Resume unlocks
+    pause_res = chaos_client.post("/api/chaos/pause", headers=a_hdrs)
+    assert pause_res.status_code == 200
+    assert pause_res.get_json()["state"]["session"]["status"] == "PAUSED"
+    blocked = chaos_client.post(
+        "/api/chaos/trigger",
+        json={"scenario_id": "unexpected_patient_surge"},
+        headers=a_hdrs,
+    )
+    assert blocked.status_code == 409
+
+    resume_res = chaos_client.post("/api/chaos/resume", headers=a_hdrs)
+    assert resume_res.status_code == 200
+    assert resume_res.get_json()["state"]["session"]["status"] == "ACTIVE"
+
+    # Perfect Storm 5-stage sequence
+    storm_res = chaos_client.post("/api/chaos/perfect-storm", json={}, headers=a_hdrs)
+    assert storm_res.status_code == 200
+    storm_comp = storm_res.get_json()["comparison"]
+    assert len(storm_comp["steps"]) == 5
+    assert storm_comp["after"]["active_patients"] > storm_comp["before"]["active_patients"]
+
+    # Recovery heals paused doctors and generates doctor_resumed notifications
+    rec_res = chaos_client.post("/api/chaos/recover", headers=a_hdrs)
+    assert rec_res.status_code == 200
+    rec_data = rec_res.get_json()
+    assert rec_data["comparison"]["after"]["doctors_paused"] == 0
+    assert any("Resumed" in n["title"] for n in rec_data["comparison"]["generated_notifications"])
+
+    # Full reset returns clean baseline
+    reset_res = chaos_client.post("/api/chaos/reset", headers=a_hdrs)
+    assert reset_res.status_code == 200
+    reset_state = reset_res.get_json()["state"]
+    assert reset_state["session"]["active_disruption_count"] == 0
+    assert reset_state["session"]["outage_mode"] is False

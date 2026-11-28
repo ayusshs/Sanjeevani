@@ -10,7 +10,7 @@ from typing import Any
 from flask import current_app, has_app_context
 
 from app.config import Config
-from app.db import get_db
+from app.db import get_db, is_simulated_outage_active
 from app.utils.time_utils import utc_now
 from ml.adaptive_model import compute_historical_statistics, predict_with_adaptive_model
 from ml.predict import (
@@ -130,6 +130,18 @@ def predict_appointment_duration_smart(
     allow_fallback: bool = True,
 ) -> dict[str, Any]:
     """Predict duration via adaptive symptom+doctor model, cold-start historical averages, Hangu model, or safe fallback."""
+    if is_simulated_outage_active():
+        result = _build_statistical_result(
+            Config.DEFAULT_CONSULTATION_DURATION_MIN,
+            source="fallback_estimate",
+            label="Fallback estimate (simulated server / ML service outage)",
+            version="fallback-outage-resilience",
+            model_available=False,
+        )
+        if persist:
+            _persist_prediction(appointment_id, patient_id, features, result)
+        return result
+
     db = get_db()
     hist = compute_historical_statistics(db)
     doctor_id = str(features.get("doctor_id") or "")

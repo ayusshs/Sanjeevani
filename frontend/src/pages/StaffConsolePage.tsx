@@ -1,14 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Brain, PauseCircle, PlayCircle, RefreshCw, RotateCcw, Shield } from 'lucide-react';
+import { Brain, Flame, LayoutGrid, PauseCircle, PlayCircle, RefreshCw, RotateCcw, Shield } from 'lucide-react';
+import { ChaosLabPanel } from '../components/ChaosLabPanel';
 import { Navbar } from '../components/Navbar';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useLiveQueue } from '../hooks/useLiveQueue';
 import { directoryApi, doctorActionsApi, predictionsApi, queueApi } from '../services/api';
 
-export const StaffConsolePage: React.FC = () => {
+interface StaffConsolePageProps {
+  initialTab?: 'operations' | 'chaos-lab';
+}
+
+export const StaffConsolePage: React.FC<StaffConsolePageProps> = ({ initialTab = 'operations' }) => {
   const { user, login } = useAuth();
+  const [activeTab, setActiveTab] = useState<'operations' | 'chaos-lab'>(initialTab);
   const [selectedDoctorId, setSelectedDoctorId] = useState('');
   const { doctors, queue, refresh } = useLiveQueue(selectedDoctorId || undefined);
   const [pauseReason, setPauseReason] = useState('Meeting');
@@ -162,6 +168,40 @@ export const StaffConsolePage: React.FC = () => {
           </div>
         ) : (
           <>
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl p-2.5 shadow-xs">
+              <div className="inline-flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('operations')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold ${
+                    activeTab === 'operations'
+                      ? 'bg-teal-700 text-white shadow-xs'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" /> Queue Operations
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('chaos-lab')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold ${
+                    activeTab === 'chaos-lab'
+                      ? 'bg-slate-900 text-emerald-300 shadow-xs'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <Flame className="w-3.5 h-3.5 text-emerald-500" /> OPD Chaos Lab
+                </button>
+              </div>
+              <span className="text-[11px] font-medium text-slate-500 px-2">
+                Signed in as <strong>{user?.name}</strong> ({user?.role})
+              </span>
+            </div>
+
+            {activeTab === 'chaos-lab' ? (
+              <ChaosLabPanel />
+            ) : (
+              <>
             {message && (
               <div className="bg-teal-50 border border-teal-200 text-teal-900 rounded-xl p-3.5 text-sm font-medium">
                 {message}
@@ -408,6 +448,8 @@ export const StaffConsolePage: React.FC = () => {
                 </table>
               </div>
             </div>
+              </>
+            )}
           </>
         )}
       </main>

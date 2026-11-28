@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, CalendarPlus, HeartPulse, LogOut } from 'lucide-react';
+import { Bell, CalendarPlus, Flame, HeartPulse, LogOut } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 interface NavbarProps {
@@ -62,6 +62,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <CalendarPlus className="w-3.5 h-3.5" />
                   <span>Book Appointment</span>
                 </button>
+              )}
+
+              {(user.role === 'admin' || user.role === 'doctor') && (
+                <Link
+                  to="/admin/chaos-lab"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 text-emerald-300 border border-slate-700 text-xs font-semibold hover:bg-slate-800 shrink-0"
+                >
+                  <Flame className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>OPD Chaos Lab</span>
+                </Link>
               )}
 
               {onOpenNotifications && (
