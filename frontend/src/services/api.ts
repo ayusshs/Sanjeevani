@@ -1,0 +1,87 @@
+import axios from 'axios';
+
+const API_BASE_URL = import.meta.env.VITE_API_URL || '';
+
+export const api = axios.create({
+  baseURL: `${API_BASE_URL}/api`,
+  headers: { 'Content-Type': 'application/json' },
+  timeout: 10000,
+});
+
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem('sanjeevani_token');
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+export const authApi = {
+  login: (email: string, password: string) =>
+    api.post('/auth/login', { email, password }).then((r) => r.data),
+  register: (payload: Record<string, unknown>) =>
+    api.post('/auth/register', payload).then((r) => r.data),
+  me: () => api.get('/auth/me').then((r) => r.data),
+};
+
+export const directoryApi = {
+  hospitals: () => api.get('/hospitals').then((r) => r.data.hospitals),
+  departments: (hospitalId?: string) =>
+    api.get('/departments', { params: hospitalId ? { hospital_id: hospitalId } : {} }).then((r) => r.data.departments),
+  doctors: (departmentId?: string) =>
+    api.get('/doctors', { params: departmentId ? { department_id: departmentId } : {} }).then((r) => r.data.doctors),
+  health: () => api.get('/health').then((r) => r.data),
+  resetDemo: () => api.post('/demo/reset').then((r) => r.data),
+};
+
+export const appointmentsApi = {
+  slots: () => api.get('/appointments/slots').then((r) => r.data.slots),
+  list: () => api.get('/appointments').then((r) => r.data.appointments),
+  create: (payload: Record<string, unknown>) =>
+    api.post('/appointments', payload).then((r) => r.data),
+  update: (id: string, payload: Record<string, unknown>) =>
+    api.patch(`/appointments/${id}`, payload).then((r) => r.data.appointment),
+  cancel: (id: string) => api.delete(`/appointments/${id}`).then((r) => r.data),
+};
+
+export const travelApi = {
+  estimateFromLocation: (originLat: number, originLng: number, hospitalId?: string) =>
+    api
+      .post('/travel/estimate', {
+        origin_lat: originLat,
+        origin_lng: originLng,
+        hospital_id: hospitalId,
+      })
+      .then((r) => r.data),
+};
+
+export const queueApi = {
+  list: (doctorId?: string) =>
+    api.get('/queue', { params: doctorId ? { doctor_id: doctorId } : {} }).then((r) => r.data),
+  checkIn: (entryId: string) => api.post(`/queue/${entryId}/check-in`).then((r) => r.data),
+  updateStatus: (entryId: string, status: string) =>
+    api.patch(`/queue/${entryId}/status`, { status }).then((r) => r.data),
+};
+
+export const doctorActionsApi = {
+  startConsultation: (doctorId: string, queueEntryId?: string) =>
+    api
+      .post(`/doctors/${doctorId}/start-consultation`, queueEntryId ? { queue_entry_id: queueEntryId } : {})
+      .then((r) => r.data),
+  completeConsultation: (doctorId: string) =>
+    api.post(`/doctors/${doctorId}/complete-consultation`).then((r) => r.data),
+  pause: (doctorId: string, reason: string, expectedDurationMin: number) =>
+    api
+      .post(`/doctors/${doctorId}/pause`, {
+        reason,
+        expected_duration_min: expectedDurationMin,
+      })
+      .then((r) => r.data),
+  resume: (doctorId: string) => api.post(`/doctors/${doctorId}/resume`).then((r) => r.data),
+};
+
+export const notificationsApi = {
+  list: () => api.get('/notifications').then((r) => r.data),
+  markRead: (id: string) => api.patch(`/notifications/${id}/read`).then((r) => r.data),
+  markAllRead: () => api.post('/notifications/read-all').then((r) => r.data),
+};

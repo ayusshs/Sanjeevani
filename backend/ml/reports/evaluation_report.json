@@ -1,0 +1,374 @@
+{
+  "quality_report": {
+    "dataset_path": "C:\\Users\\Ayush kumar\\Desktop\\sanjeevani - hackathon pov\\data\\raw\\HanguData\\Data.csv",
+    "total_records": 6637,
+    "unique_patients": 2429,
+    "total_sessions": 381,
+    "session_min": 1,
+    "session_max": 381,
+    "null_counts": {
+      "ID": 0,
+      "Session": 0,
+      "Month": 0,
+      "DayOfWeek": 0,
+      "WorkingDay": 0,
+      "AM_PM": 0,
+      "Visit.No": 0,
+      "Gender": 0,
+      "M.Cancer": 0,
+      "S.Cancer": 0,
+      "StartTime": 0,
+      "PayTime": 279,
+      "Address": 2392,
+      "ServTime": 0
+    },
+    "duration_min_summary": {
+      "mean": 13.3652,
+      "median": 12.0833,
+      "std": 6.2152,
+      "min": 3.0,
+      "max": 57.6167
+    }
+  },
+  "model_name": "Random_Forest",
+  "model_version": "1.0.0-hangu-cqr",
+  "trained_at": "2026-11-28T18:36:06.192462+00:00",
+  "artifact_path": "ml/models/consultation_duration_model.joblib",
+  "dataset": {
+    "name": "Hangu Open Data (Data.csv)",
+    "source_url": "https://github.com/fenghaolin/HanguData",
+    "doi": "https://doi.org/10.3390/data8030047",
+    "license": "CC BY-NC-SA 4.0",
+    "total_records": 6637,
+    "total_sessions": 381,
+    "unique_patients": 2429
+  },
+  "split_strategy": {
+    "type": "chronological_session_grouped",
+    "train_sessions": "1-228",
+    "validation_sessions": "229-304",
+    "test_sessions": "305-381",
+    "train_rows": 3882,
+    "validation_rows": 1343,
+    "test_rows": 1412
+  },
+  "target_unit": "minutes",
+  "priors": {
+    "new_patient_prior_min": 15.2433,
+    "return_patient_prior_min": 12.4648
+  },
+  "selected_model_metrics": {
+    "validation": {
+      "mae": 4.4562,
+      "rmse": 5.9491,
+      "r2": 0.116,
+      "medae": 3.5974
+    },
+    "test": {
+      "mae": 4.5853,
+      "rmse": 6.1128,
+      "r2": 0.0651,
+      "medae": 3.7001
+    },
+    "test_error_distribution": {
+      "within_3_min_pct": 39.52,
+      "within_5_min_pct": 65.3,
+      "within_10_min_pct": 92.49,
+      "p50_abs_error": 3.7001,
+      "p75_abs_error": 6.16,
+      "p90_abs_error": 9.003,
+      "mean_residual_bias": -0.491
+    }
+  },
+  "uncertainty": {
+    "method": "Conformalized Quantile Regression (CQR)",
+    "target_coverage_pct": 80.0,
+    "cqr_adjustment_min": 0.9486,
+    "test_interval_metrics": {
+      "empirical_coverage_pct": 80.24,
+      "mean_interval_width_min": 13.7966,
+      "median_interval_width_min": 13.5387
+    }
+  },
+  "model_comparison": [
+    {
+      "model_name": "Baseline_Mean",
+      "validation": {
+        "mae": 4.8145,
+        "rmse": 6.3341,
+        "r2": -0.0021,
+        "medae": 3.9582
+      },
+      "test": {
+        "mae": 4.8423,
+        "rmse": 6.3399,
+        "r2": -0.0057,
+        "medae": 4.2083
+      },
+      "test_error_distribution": {
+        "within_3_min_pct": 35.62,
+        "within_5_min_pct": 58.14,
+        "within_10_min_pct": 92.42,
+        "p50_abs_error": 4.2083,
+        "p75_abs_error": 6.4959,
+        "p90_abs_error": 8.8549,
+        "mean_residual_bias": -0.4767
+      }
+    },
+    {
+      "model_name": "Baseline_Median",
+      "validation": {
+        "mae": 4.6513,
+        "rmse": 6.399,
+        "r2": -0.0227,
+        "medae": 3.65
+      },
+      "test": {
+        "mae": 4.6436,
+        "rmse": 6.368,
+        "r2": -0.0146,
+        "medae": 3.75
+      },
+      "test_error_distribution": {
+        "within_3_min_pct": 40.79,
+        "within_5_min_pct": 64.66,
+        "within_10_min_pct": 91.78,
+        "p50_abs_error": 3.75,
+        "p75_abs_error": 5.95,
+        "p90_abs_error": 8.9133,
+        "mean_residual_bias": 0.7648
+      }
+    },
+    {
+      "model_name": "Ridge_Regression",
+      "validation": {
+        "mae": 4.5348,
+        "rmse": 6.0121,
+        "r2": 0.0972,
+        "medae": 3.6805
+      },
+      "test": {
+        "mae": 4.6442,
+        "rmse": 6.0609,
+        "r2": 0.0809,
+        "medae": 3.8887
+      },
+      "test_error_distribution": {
+        "within_3_min_pct": 37.46,
+        "within_5_min_pct": 63.6,
+        "within_10_min_pct": 93.13,
+        "p50_abs_error": 3.8887,
+        "p75_abs_error": 6.2794,
+        "p90_abs_error": 8.8261,
+        "mean_residual_bias": -0.6266
+      }
+    },
+    {
+      "model_name": "Random_Forest",
+      "validation": {
+        "mae": 4.4562,
+        "rmse": 5.9491,
+        "r2": 0.116,
+        "medae": 3.5974
+      },
+      "test": {
+        "mae": 4.5853,
+        "rmse": 6.1128,
+        "r2": 0.0651,
+        "medae": 3.7001
+      },
+      "test_error_distribution": {
+        "within_3_min_pct": 39.52,
+        "within_5_min_pct": 65.3,
+        "within_10_min_pct": 92.49,
+        "p50_abs_error": 3.7001,
+        "p75_abs_error": 6.16,
+        "p90_abs_error": 9.003,
+        "mean_residual_bias": -0.491
+      }
+    },
+    {
+      "model_name": "LightGBM_Regressor",
+      "validation": {
+        "mae": 4.4926,
+        "rmse": 5.9794,
+        "r2": 0.107,
+        "medae": 3.6737
+      },
+      "test": {
+        "mae": 4.6199,
+        "rmse": 6.1083,
+        "r2": 0.0664,
+        "medae": 3.754
+      },
+      "test_error_distribution": {
+        "within_3_min_pct": 38.46,
+        "within_5_min_pct": 64.66,
+        "within_10_min_pct": 92.92,
+        "p50_abs_error": 3.754,
+        "p75_abs_error": 6.2401,
+        "p90_abs_error": 8.9579,
+        "mean_residual_bias": -0.6411
+      }
+    }
+  ],
+  "feature_importance": [
+    {
+      "feature": "hist_avg_duration_min",
+      "label": "Patient's historical average consultation duration",
+      "importance": 0.3847
+    },
+    {
+      "feature": "hist_last_duration_min",
+      "label": "Patient's most recent consultation duration",
+      "importance": 0.094
+    },
+    {
+      "feature": "is_primary_cancer",
+      "label": "Primary oncology complexity flag",
+      "importance": 0.0739
+    },
+    {
+      "feature": "month",
+      "label": "Seasonal month pattern",
+      "importance": 0.0704
+    },
+    {
+      "feature": "address_tier",
+      "label": "Residential proximity tier",
+      "importance": 0.0625
+    },
+    {
+      "feature": "hist_visit_count",
+      "label": "Number of prior recorded visits",
+      "importance": 0.0599
+    },
+    {
+      "feature": "working_day",
+      "label": "Standard working day schedule",
+      "importance": 0.0583
+    },
+    {
+      "feature": "visit_no",
+      "label": "Visit sequence number",
+      "importance": 0.0356
+    },
+    {
+      "feature": "log_visit_no",
+      "label": "Visit frequency pattern",
+      "importance": 0.0355
+    },
+    {
+      "feature": "has_prior_history",
+      "label": "Availability of prior consultation history",
+      "importance": 0.0341
+    },
+    {
+      "feature": "am_pm",
+      "label": "Morning vs. afternoon OPD shift",
+      "importance": 0.0312
+    },
+    {
+      "feature": "gender",
+      "label": "Patient gender",
+      "importance": 0.0267
+    },
+    {
+      "feature": "day_of_week",
+      "label": "Day of week OPD pattern",
+      "importance": 0.025
+    },
+    {
+      "feature": "is_return_visit",
+      "label": "New vs. follow-up visit type",
+      "importance": 0.0082
+    },
+    {
+      "feature": "is_secondary_cancer",
+      "label": "Secondary oncology complexity flag",
+      "importance": 0.0
+    }
+  ],
+  "shap_importance": [
+    {
+      "feature": "hist_avg_duration_min",
+      "label": "Patient's historical average consultation duration",
+      "importance": 0.3105
+    },
+    {
+      "feature": "working_day",
+      "label": "Standard working day schedule",
+      "importance": 0.1386
+    },
+    {
+      "feature": "address_tier",
+      "label": "Residential proximity tier",
+      "importance": 0.0933
+    },
+    {
+      "feature": "hist_last_duration_min",
+      "label": "Patient's most recent consultation duration",
+      "importance": 0.065
+    },
+    {
+      "feature": "month",
+      "label": "Seasonal month pattern",
+      "importance": 0.0637
+    },
+    {
+      "feature": "is_primary_cancer",
+      "label": "Primary oncology complexity flag",
+      "importance": 0.0612
+    },
+    {
+      "feature": "has_prior_history",
+      "label": "Availability of prior consultation history",
+      "importance": 0.0561
+    },
+    {
+      "feature": "hist_visit_count",
+      "label": "Number of prior recorded visits",
+      "importance": 0.054
+    },
+    {
+      "feature": "day_of_week",
+      "label": "Day of week OPD pattern",
+      "importance": 0.053
+    },
+    {
+      "feature": "am_pm",
+      "label": "Morning vs. afternoon OPD shift",
+      "importance": 0.0326
+    },
+    {
+      "feature": "log_visit_no",
+      "label": "Visit frequency pattern",
+      "importance": 0.02
+    },
+    {
+      "feature": "visit_no",
+      "label": "Visit sequence number",
+      "importance": 0.0193
+    },
+    {
+      "feature": "gender",
+      "label": "Patient gender",
+      "importance": 0.0178
+    },
+    {
+      "feature": "is_return_visit",
+      "label": "New vs. follow-up visit type",
+      "importance": 0.015
+    },
+    {
+      "feature": "is_secondary_cancer",
+      "label": "Secondary oncology complexity flag",
+      "importance": 0.0
+    }
+  ],
+  "limitations": [
+    "Trained on single-clinic outpatient data (Hangu Clinic, China); local hospital calibration is recommended before clinical deployment.",
+    "Does not directly observe unplanned clinical emergencies or doctor pauses; live queue interruptions are handled deterministically by the Queue Engine.",
+    "Returning-patient historical features rely on prior-session records; first-time visitors fall back to visit-type training priors."
+  ]
+}

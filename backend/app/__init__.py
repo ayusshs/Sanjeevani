@@ -1,0 +1,1 @@
+"""Sanjeevani Flask application package."""

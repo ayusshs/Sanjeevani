@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: sanjeevani
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: FLASK_ENV
+        value: production
+      - key: SERVE_FRONTEND
+        value: "true"
+      - key: DEMO_MODE
+        value: "false"
+      - key: AUTO_BOOTSTRAP_CLINIC
+        value: "true"
+      - key: USE_MONGOMOCK
+        value: "false"
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB_NAME
+        value: sanjeevani
+      - key: SECRET_KEY
+        generateValue: true
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: ORS_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        value: "*"
