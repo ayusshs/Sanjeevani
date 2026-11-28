@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { PauseCircle, PlayCircle, RotateCcw } from 'lucide-react';
+import { PauseCircle, PlayCircle, RotateCcw, Shield } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
@@ -15,6 +15,18 @@ export const StaffConsolePage: React.FC = () => {
   const [pauseMinutes, setPauseMinutes] = useState(20);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [demoMode, setDemoMode] = useState(false);
+
+  const [email, setEmail] = useState('doctor.kavita@sanjeevani.demo');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+
+  useEffect(() => {
+    directoryApi
+      .health()
+      .then((res) => setDemoMode(Boolean(res?.demo_mode)))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!selectedDoctorId && doctors.length > 0) {
@@ -26,6 +38,17 @@ export const StaffConsolePage: React.FC = () => {
   const isStaff = user?.role === 'doctor' || user?.role === 'admin';
   const isPaused = activeDoctor?.status === 'PAUSED' || activeDoctor?.status === 'EMERGENCY';
   const hasInConsult = queue.some((q) => q.status === 'IN_CONSULTATION');
+
+  const handleStaffLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError('');
+    try {
+      await login(email, password);
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
+      setLoginError(msg || 'Invalid staff credentials');
+    }
+  };
 
   const runAction = async (fn: () => Promise<unknown>, text: string) => {
     setBusy(true);
@@ -42,59 +65,98 @@ export const StaffConsolePage: React.FC = () => {
   return (
     <>
       <Navbar />
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-xl font-bold text-slate-900">Staff Queue Controls (Demo)</h1>
+            <h1 className="text-xl font-bold text-slate-900">Staff Queue Console</h1>
             <p className="text-xs text-slate-500">
-              Use this screen during a live demo to pause, resume, or complete consultations while watching Patient Home update.
+              Start or complete consultations, pause/resume OPD, and manage patient queue statuses in real time.
             </p>
           </div>
-          <Link to="/" className="text-xs text-teal-700 font-medium hover:underline">
+          <Link to="/" className="text-xs text-teal-700 font-semibold hover:underline">
             &larr; Back to Patient Home
           </Link>
         </div>
 
         {!isStaff ? (
-          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
-            <p className="text-sm text-slate-700">Sign in as demo doctor or admin to control the queue.</p>
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => login('doctor.kavita@sanjeevani.demo', 'Demo@123')}
-                className="px-4 py-2 bg-teal-700 text-white rounded-lg text-xs font-medium hover:bg-teal-800"
-              >
-                Sign in as Dr. Kavita (Doctor)
-              </button>
-              <button
-                onClick={() => login('admin@sanjeevani.demo', 'Demo@123')}
-                className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg text-xs font-medium hover:bg-slate-50"
-              >
-                Sign in as Admin
-              </button>
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 max-w-md space-y-4 shadow-xs">
+            <div className="flex items-center gap-2">
+              <Shield className="w-4 h-4 text-teal-700" />
+              <h2 className="text-sm font-bold text-slate-900">Staff Sign In</h2>
             </div>
+
+            {demoMode && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => login('doctor.kavita@sanjeevani.demo', 'Demo@123')}
+                  className="px-3 py-1.5 bg-teal-700 text-white rounded-lg text-xs font-semibold hover:bg-teal-800"
+                >
+                  Quick Demo: Dr. Kavita
+                </button>
+                <button
+                  type="button"
+                  onClick={() => login('admin@sanjeevani.demo', 'Demo@123')}
+                  className="px-3 py-1.5 border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-50"
+                >
+                  Quick Demo: Admin
+                </button>
+              </div>
+            )}
+
+            <form onSubmit={handleStaffLogin} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Staff Email</label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Password</label>
+                <input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter staff password"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+                />
+              </div>
+              {loginError && <p className="text-xs text-rose-700">{loginError}</p>}
+              <button
+                type="submit"
+                className="w-full py-2.5 bg-slate-900 text-white rounded-xl text-xs font-semibold hover:bg-slate-800"
+              >
+                Sign in to Staff Console
+              </button>
+            </form>
           </div>
         ) : (
           <>
             {message && (
-              <div className="bg-teal-50 border border-teal-200 text-teal-900 rounded-lg p-3 text-sm">{message}</div>
+              <div className="bg-teal-50 border border-teal-200 text-teal-900 rounded-xl p-3.5 text-sm font-medium">
+                {message}
+              </div>
             )}
 
             {activeDoctor && (
-              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <select
-                      value={selectedDoctorId}
-                      onChange={(e) => setSelectedDoctorId(e.target.value)}
-                      className="text-sm font-semibold text-slate-900 border border-slate-300 rounded-lg px-3 py-1.5"
-                    >
-                      {doctors.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.name} ({d.department_name})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <select
+                    value={selectedDoctorId}
+                    onChange={(e) => setSelectedDoctorId(e.target.value)}
+                    className="text-sm font-semibold text-slate-900 border border-slate-300 rounded-xl px-3 py-2 bg-white"
+                  >
+                    {doctors.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} ({d.department_name})
+                      </option>
+                    ))}
+                  </select>
                   <StatusBadge status={activeDoctor.status} />
                 </div>
 
@@ -108,20 +170,20 @@ export const StaffConsolePage: React.FC = () => {
                           'Completed current consultation and recalculated queue.'
                         )
                       }
-                      className="px-3.5 py-2 bg-teal-700 text-white rounded-lg text-xs font-medium hover:bg-teal-800"
+                      className="px-4 py-2 bg-teal-700 text-white rounded-xl text-xs font-semibold hover:bg-teal-800"
                     >
                       Complete consultation
                     </button>
                   ) : (
                     <button
-                      disabled={busy}
+                      disabled={busy || queue.length === 0}
                       onClick={() =>
                         runAction(
                           () => doctorActionsApi.startConsultation(activeDoctor.id),
                           'Started next consultation.'
                         )
                       }
-                      className="px-3.5 py-2 bg-slate-900 text-white rounded-lg text-xs font-medium hover:bg-slate-800"
+                      className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold hover:bg-slate-800 disabled:opacity-50"
                     >
                       Start consultation
                     </button>
@@ -132,7 +194,7 @@ export const StaffConsolePage: React.FC = () => {
                       <select
                         value={pauseReason}
                         onChange={(e) => setPauseReason(e.target.value)}
-                        className="px-2.5 py-2 border border-slate-300 rounded-lg text-xs"
+                        className="px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white"
                       >
                         <option value="Meeting">Meeting</option>
                         <option value="Emergency">Emergency</option>
@@ -144,7 +206,7 @@ export const StaffConsolePage: React.FC = () => {
                         max={90}
                         value={pauseMinutes}
                         onChange={(e) => setPauseMinutes(Number(e.target.value))}
-                        className="w-16 px-2 py-2 border border-slate-300 rounded-lg text-xs"
+                        className="w-16 px-2.5 py-2 border border-slate-300 rounded-xl text-xs"
                       />
                       <button
                         disabled={busy}
@@ -154,7 +216,7 @@ export const StaffConsolePage: React.FC = () => {
                             `Doctor paused (${pauseReason}). Patients notified.`
                           )
                         }
-                        className="inline-flex items-center gap-1 px-3 py-2 bg-amber-600 text-white rounded-lg text-xs font-medium hover:bg-amber-700"
+                        className="inline-flex items-center gap-1 px-3.5 py-2 bg-amber-600 text-white rounded-xl text-xs font-semibold hover:bg-amber-700"
                       >
                         <PauseCircle className="w-3.5 h-3.5" /> Pause doctor
                       </button>
@@ -168,24 +230,26 @@ export const StaffConsolePage: React.FC = () => {
                           'Doctor resumed. Queue and departure estimates updated.'
                         )
                       }
-                      className="inline-flex items-center gap-1 px-3.5 py-2 bg-teal-700 text-white rounded-lg text-xs font-medium hover:bg-teal-800"
+                      className="inline-flex items-center gap-1 px-3.5 py-2 bg-teal-700 text-white rounded-xl text-xs font-semibold hover:bg-teal-800"
                     >
                       <PlayCircle className="w-3.5 h-3.5" /> Resume doctor
                     </button>
                   )}
 
-                  <button
-                    disabled={busy}
-                    onClick={() => runAction(() => directoryApi.resetDemo(), 'Demo scenario reset.')}
-                    className="inline-flex items-center gap-1 px-3 py-2 border border-slate-300 text-slate-700 rounded-lg text-xs font-medium hover:bg-slate-50 ml-auto"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" /> Reset Demo
-                  </button>
+                  {demoMode && (
+                    <button
+                      disabled={busy}
+                      onClick={() => runAction(() => directoryApi.resetDemo(), 'Demo scenario reset.')}
+                      className="inline-flex items-center gap-1 px-3 py-2 border border-slate-300 text-slate-700 rounded-xl text-xs font-medium hover:bg-slate-50 ml-auto"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" /> Reset Demo
+                    </button>
+                  )}
                 </div>
               </div>
             )}
 
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
               <table className="w-full text-sm text-left">
                 <thead className="bg-slate-50 text-xs text-slate-600 uppercase border-b border-slate-200">
                   <tr>
@@ -197,68 +261,73 @@ export const StaffConsolePage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {queue.map((q) => (
-                    <tr key={q.id}>
-                      <td className="px-4 py-2.5 font-semibold">#{q.token_number}</td>
-                      <td className="px-4 py-2.5">{q.patient_name}</td>
-                      <td className="px-4 py-2.5">
-                        <StatusBadge status={q.status} />
+                  {queue.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-xs text-slate-500">
+                        No appointments queued for this doctor today.
                       </td>
-                      <td className="px-4 py-2.5">{q.estimated_consultation_start_ist || '—'}</td>
-                      <td className="px-4 py-2.5 text-right space-x-2">
-                        {['WAITING', 'CHECKED_IN', 'DELAYED'].includes(q.status) && (
-                          <>
-                            {q.status === 'WAITING' && (
+                    </tr>
+                  ) : (
+                    queue.map((q) => (
+                      <tr key={q.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3 font-bold">#{q.token_number}</td>
+                        <td className="px-4 py-3 font-medium text-slate-900">{q.patient_name}</td>
+                        <td className="px-4 py-3">
+                          <StatusBadge status={q.status} />
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">{q.estimated_consultation_start_ist || '—'}</td>
+                        <td className="px-4 py-3 text-right space-x-2.5">
+                          {['WAITING', 'CHECKED_IN', 'DELAYED'].includes(q.status) && (
+                            <>
+                              {q.status === 'WAITING' && (
+                                <button
+                                  onClick={() =>
+                                    runAction(() => queueApi.checkIn(q.id), `Token #${q.token_number} checked in.`)
+                                  }
+                                  className="text-xs font-medium text-teal-700 hover:underline"
+                                >
+                                  Check in
+                                </button>
+                              )}
                               <button
                                 onClick={() =>
                                   runAction(
-                                    () => queueApi.checkIn(q.id),
-                                    `Token #${q.token_number} checked in.`
+                                    () => queueApi.updateStatus(q.id, 'EMERGENCY'),
+                                    `Token #${q.token_number} prioritized as Emergency.`
                                   )
                                 }
-                                className="text-xs text-teal-700 hover:underline"
+                                className="text-xs font-medium text-rose-700 hover:underline"
                               >
-                                Check in
+                                Emergency
                               </button>
-                            )}
-                            <button
-                              onClick={() =>
-                                runAction(
-                                  () => queueApi.updateStatus(q.id, 'EMERGENCY'),
-                                  `Token #${q.token_number} prioritized as Emergency.`
-                                )
-                              }
-                              className="text-xs text-rose-700 hover:underline"
-                            >
-                              Emergency
-                            </button>
-                            <button
-                              onClick={() =>
-                                runAction(
-                                  () => queueApi.updateStatus(q.id, 'DELAYED'),
-                                  `Token #${q.token_number} marked Delayed.`
-                                )
-                              }
-                              className="text-xs text-amber-700 hover:underline"
-                            >
-                              Delayed
-                            </button>
-                            <button
-                              onClick={() =>
-                                runAction(
-                                  () => queueApi.updateStatus(q.id, 'NO_SHOW'),
-                                  `Token #${q.token_number} marked No-show.`
-                                )
-                              }
-                              className="text-xs text-slate-500 hover:underline"
-                            >
-                              No-show
-                            </button>
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                              <button
+                                onClick={() =>
+                                  runAction(
+                                    () => queueApi.updateStatus(q.id, 'DELAYED'),
+                                    `Token #${q.token_number} marked Delayed.`
+                                  )
+                                }
+                                className="text-xs font-medium text-amber-700 hover:underline"
+                              >
+                                Delayed
+                              </button>
+                              <button
+                                onClick={() =>
+                                  runAction(
+                                    () => queueApi.updateStatus(q.id, 'NO_SHOW'),
+                                    `Token #${q.token_number} marked No-show.`
+                                  )
+                                }
+                                className="text-xs font-medium text-slate-500 hover:underline"
+                              >
+                                No-show
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

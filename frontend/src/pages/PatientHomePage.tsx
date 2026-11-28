@@ -2,12 +2,16 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  CalendarPlus,
   Check,
   CheckCircle2,
   Clock,
   MapPin,
   Navigation,
   RefreshCw,
+  ShieldCheck,
   Stethoscope,
 } from 'lucide-react';
 import { BookingFlow } from '../components/BookingFlow';
@@ -24,6 +28,8 @@ import {
 } from '../services/api';
 import { getSocket } from '../services/socket';
 import type { Appointment, AppNotification, Doctor } from '../types';
+
+const TRAVEL_PRESETS = [15, 30, 40, 60];
 
 export const PatientHomePage: React.FC = () => {
   const { user, login } = useAuth();
@@ -47,6 +53,7 @@ export const PatientHomePage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState('');
   const [demoMode, setDemoMode] = useState(true);
+  const [liveConnected, setLiveConnected] = useState(true);
 
   const loadData = useCallback(async () => {
     setApiError('');
@@ -95,6 +102,12 @@ export const PatientHomePage: React.FC = () => {
     loadData();
     const socket = getSocket();
     const refresh = () => loadData();
+    const onConnect = () => setLiveConnected(true);
+    const onDisconnect = () => setLiveConnected(false);
+
+    socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+
     const events = [
       'queue_updated',
       'doctor_status_changed',
@@ -106,6 +119,8 @@ export const PatientHomePage: React.FC = () => {
     ];
     events.forEach((ev) => socket.on(ev, refresh));
     return () => {
+      socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
       events.forEach((ev) => socket.off(ev, refresh));
     };
   }, [loadData]);
@@ -263,22 +278,23 @@ export const PatientHomePage: React.FC = () => {
     ? 100
     : Math.max(8, Math.min(95, Math.round(((totalInSession - patientsAhead) / totalInSession) * 100)));
 
-  const journeyStage = isWithDoctor ? 3 : isCheckedIn ? 2 : 1;
+  const journeyStage = isWithDoctor ? 4 : isCheckedIn ? 3 : 2;
 
   return (
     <>
       <Navbar
         unreadCount={unreadCount}
         showBookButton={!!user && !hasActiveAppointment && !showBooking}
+        liveConnected={liveConnected}
         onOpenNotifications={() => setDrawerOpen(true)}
         onStartBooking={() => setShowBooking(true)}
       />
 
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-7 space-y-6">
         {apiError && (
           <div
             role="alert"
-            className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 flex items-center justify-between gap-3 text-sm"
+            className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 flex items-center justify-between gap-3 text-sm shadow-xs"
           >
             <div className="flex items-center gap-2.5">
               <AlertCircle className="w-5 h-5 shrink-0" />
@@ -287,7 +303,7 @@ export const PatientHomePage: React.FC = () => {
             <button
               type="button"
               onClick={loadData}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-rose-200 text-xs font-medium text-rose-800 hover:bg-rose-100/50 shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-xs font-semibold text-rose-800 hover:bg-rose-100/50 shrink-0"
             >
               <RefreshCw className="w-3.5 h-3.5" /> Retry
             </button>
@@ -295,57 +311,130 @@ export const PatientHomePage: React.FC = () => {
         )}
 
         {!user ? (
-          <div className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-xs space-y-6">
-            <div className="space-y-2.5">
-              <span className="inline-block text-[11px] font-semibold uppercase tracking-wider text-teal-800 bg-teal-50 px-2.5 py-1 rounded-full">
-                OPD Arrival Assistant
-              </span>
-              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight leading-snug">
-                When should I leave home so I don&apos;t spend hours waiting at the hospital?
-              </h1>
-              <p className="text-sm text-slate-600 leading-relaxed max-w-2xl">
-                Sanjeevani estimates how long consultations ahead of you may take, tracks the live clinic queue, and
-                tells you when to leave based on your travel time.
-              </p>
-            </div>
+          <div className="space-y-6">
+            {/* Hero Section */}
+            <section className="grid lg:grid-cols-5 gap-6 items-stretch">
+              <div className="lg:col-span-3 bg-white border border-slate-200/90 rounded-2xl p-7 sm:p-8 shadow-sm flex flex-col justify-between space-y-6">
+                <div className="space-y-3">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200/80 px-3 py-1 rounded-full">
+                    <ShieldCheck className="w-3.5 h-3.5" /> OPD Arrival Intelligence
+                  </span>
+                  <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight leading-tight">
+                    When should I leave home so I don&apos;t spend hours waiting at the hospital?
+                  </h1>
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    Sanjeevani estimates consultation lengths using our trained outpatient model, tracks the live
+                    doctor queue, and tells you when to leave home based on your travel time.
+                  </p>
+                </div>
 
-            {/* Clean static illustration of the flow (clearly labelled sample preview) */}
-            <div className="grid grid-cols-3 gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-4 text-center">
-              <div>
-                <p className="text-[11px] text-slate-500">1. Token &amp; Queue</p>
-                <p className="text-sm font-semibold text-slate-900 mt-0.5">Live position</p>
+                <div className="flex flex-wrap gap-3 pt-1">
+                  {demoMode && (
+                    <button
+                      onClick={handleOpenDemo}
+                      disabled={actionBusy}
+                      className="inline-flex items-center gap-2 px-5 py-3 bg-teal-700 text-white rounded-xl text-sm font-semibold hover:bg-teal-800 shadow-sm disabled:opacity-50"
+                    >
+                      {actionBusy ? 'Opening demo...' : "Open Ananya's Demo (Token #10)"}
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  )}
+                  <Link
+                    to="/register"
+                    className={`inline-flex items-center gap-2 px-5 py-3 rounded-xl text-sm font-semibold ${
+                      demoMode
+                        ? 'border border-slate-300 text-slate-800 bg-white hover:bg-slate-50'
+                        : 'bg-teal-700 text-white hover:bg-teal-800 shadow-sm'
+                    }`}
+                  >
+                    Register &amp; Book Appointment
+                    {!demoMode && <ArrowRight className="w-4 h-4" />}
+                  </Link>
+                  {!demoMode && (
+                    <Link
+                      to="/login"
+                      className="inline-flex items-center px-5 py-3 rounded-xl text-sm font-semibold border border-slate-300 text-slate-700 bg-white hover:bg-slate-50"
+                    >
+                      Sign in
+                    </Link>
+                  )}
+                </div>
               </div>
-              <div className="border-x border-slate-200">
-                <p className="text-[11px] text-slate-500">2. Consultation</p>
-                <p className="text-sm font-semibold text-slate-900 mt-0.5">Predicted start</p>
-              </div>
-              <div>
-                <p className="text-[11px] text-slate-500">3. Leave Home</p>
-                <p className="text-sm font-semibold text-teal-800 mt-0.5">Timed to arrival</p>
-              </div>
-            </div>
 
-            <div className="flex flex-wrap gap-3">
-              {demoMode && (
-                <button
-                  onClick={handleOpenDemo}
-                  disabled={actionBusy}
-                  className="px-5 py-2.5 bg-teal-700 text-white rounded-xl text-sm font-semibold hover:bg-teal-800 shadow-xs transition disabled:opacity-50"
-                >
-                  {actionBusy ? 'Opening demo...' : "Open Ananya's Demo (Token #10)"}
-                </button>
-              )}
-              <Link
-                to="/register"
-                className={`px-5 py-2.5 rounded-xl text-sm transition ${
-                  demoMode
-                    ? 'border border-slate-300 text-slate-800 font-medium hover:bg-slate-50'
-                    : 'bg-teal-700 text-white font-semibold hover:bg-teal-800 shadow-xs'
-                }`}
-              >
-                Register &amp; Book Appointment
-              </Link>
-            </div>
+              {/* Live Clinic Availability Snapshot (Real DB Data) */}
+              <div className="lg:col-span-2 bg-slate-900 text-white rounded-2xl p-6 shadow-sm flex flex-col justify-between space-y-5">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-teal-300">
+                      Live Clinic Status
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] text-emerald-300">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" /> Real-time
+                    </span>
+                  </div>
+                  <h2 className="text-lg font-bold">Doctors on OPD Duty</h2>
+                </div>
+
+                <div className="space-y-2.5">
+                  {doctors.length === 0 ? (
+                    <p className="text-xs text-slate-400">Loading clinic availability...</p>
+                  ) : (
+                    doctors.map((d) => (
+                      <div
+                        key={d.id}
+                        className="bg-slate-800/80 border border-slate-700/80 rounded-xl p-3.5 flex items-center justify-between gap-2"
+                      >
+                        <div>
+                          <p className="text-sm font-semibold text-white">{d.name}</p>
+                          <p className="text-xs text-slate-400">
+                            {d.department_name} • {d.room}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <StatusBadge status={d.status} />
+                          <p className="text-[11px] text-slate-400 mt-1">{d.waiting_count ?? 0} in queue</p>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Book an OPD visit to get your live token, predicted wait time, and departure alert.
+                </p>
+              </div>
+            </section>
+
+            {/* 3-Step Visual Summary */}
+            <section className="grid sm:grid-cols-3 gap-4">
+              <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs space-y-1.5">
+                <div className="w-8 h-8 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center">
+                  <Clock className="w-4 h-4" />
+                </div>
+                <h3 className="text-sm font-bold text-slate-900">1. Predict Consultation Time</h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Estimates each consultation ahead of you using our saved clinical duration model.
+                </p>
+              </div>
+              <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs space-y-1.5">
+                <div className="w-8 h-8 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center">
+                  <Navigation className="w-4 h-4" />
+                </div>
+                <h3 className="text-sm font-bold text-slate-900">2. Time Your Departure</h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Subtracts your travel time and 5-minute buffer so you arrive right near your turn.
+                </p>
+              </div>
+              <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs space-y-1.5">
+                <div className="w-8 h-8 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center">
+                  <RefreshCw className="w-4 h-4" />
+                </div>
+                <h3 className="text-sm font-bold text-slate-900">3. Adapt on Doctor Delays</h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Automatically recalculates and notifies you if the doctor pauses or consultations run long.
+                </p>
+              </div>
+            </section>
           </div>
         ) : showBooking ? (
           <BookingFlow
@@ -358,91 +447,105 @@ export const PatientHomePage: React.FC = () => {
             }}
           />
         ) : loading && !activeAppt ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 text-sm text-slate-500">
-            Loading your appointment...
+          <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
+            Loading your appointment details...
           </div>
         ) : !activeAppt || !q ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3 shadow-xs">
-            <h1 className="text-lg font-semibold text-slate-900">No active OPD appointment</h1>
-            <p className="text-sm text-slate-500 max-w-md mx-auto">
-              Book an appointment to receive your token, approximate waiting time, and when to leave home.
-            </p>
+          <div className="bg-white border border-slate-200/90 rounded-2xl p-8 sm:p-10 text-center space-y-4 shadow-sm">
+            <div className="w-12 h-12 rounded-2xl bg-teal-50 border border-teal-200 text-teal-700 flex items-center justify-center mx-auto">
+              <CalendarPlus className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h1 className="text-xl font-bold text-slate-900">No active OPD appointment</h1>
+              <p className="text-sm text-slate-500 max-w-md mx-auto">
+                Book an OPD consultation to receive your token number, estimated waiting time, and when to leave home.
+              </p>
+            </div>
             <button
               onClick={() => setShowBooking(true)}
-              className="px-5 py-2.5 bg-teal-700 text-white rounded-xl text-sm font-semibold hover:bg-teal-800 shadow-xs"
+              className="inline-flex items-center gap-2 px-6 py-3 bg-teal-700 text-white rounded-xl text-sm font-semibold hover:bg-teal-800 shadow-sm"
             >
-              Book Appointment
+              <CalendarPlus className="w-4 h-4" /> Book Appointment
             </button>
           </div>
         ) : (
-          <div className="space-y-4">
-            {/* Switcher if patient has multiple appointments */}
+          <div className="space-y-5">
+            {/* Multi-Appointment Switcher */}
             {appointments.length > 1 && (
               <div className="flex flex-wrap items-center gap-2">
-                {appointments.slice(0, 4).map((appt) => (
+                {appointments.slice(0, 5).map((appt) => (
                   <button
                     key={appt.id}
                     type="button"
                     onClick={() => setSelectedApptId(appt.id)}
-                    className={`px-3 py-1 rounded-full text-xs font-medium border transition ${
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${
                       appt.id === activeAppt.id
-                        ? 'bg-teal-700 text-white border-teal-700'
+                        ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    Token #{appt.token_number} • {appt.doctor_name.replace('Dr. ', 'Dr. ')}
+                    Token #{appt.token_number} • {appt.doctor_name}
                   </button>
                 ))}
               </div>
             )}
 
-            {/* E. WHEN TO LEAVE (Hero Card — Only while patient has not yet arrived) */}
+            {/* E. WHEN TO LEAVE HERO CARD (Active Waiting / Delayed patients only) */}
             {isWaitingTravel && (
-              <section className="bg-white border border-slate-200/90 border-l-4 border-l-teal-700 rounded-2xl overflow-hidden shadow-xs">
-                <div className="bg-teal-50/50 px-6 py-4 border-b border-teal-100/80 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-teal-900">
-                    Recommended time to leave
-                  </span>
-                  {!isDoctorPaused && (q.should_leave_now || q.is_late) ? (
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">
-                      Leave now
-                    </span>
-                  ) : !isDoctorPaused &&
-                    q.minutes_until_departure !== null &&
-                    q.minutes_until_departure !== undefined ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-teal-100/80 text-teal-900">
-                      <Clock className="w-3 h-3" />
-                      You can leave in approximately {Math.max(1, Math.round(q.minutes_until_departure))} minutes.
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="p-6 space-y-4">
-                  {isDoctorPaused ? (
-                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-950 font-medium">
-                      Your doctor is temporarily unavailable. We are updating your estimated time.
+              <section className="rounded-2xl overflow-hidden shadow-sm border border-slate-200/90 bg-white">
+                {isDoctorPaused ? (
+                  <div className="bg-amber-50 border-b border-amber-200 px-6 py-5 flex items-start gap-3">
+                    <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-wider text-amber-800">
+                        Recommended time to leave
+                      </p>
+                      <p className="text-base font-bold text-amber-950 mt-1">
+                        Your doctor is temporarily unavailable. We are updating your estimated time.
+                      </p>
                     </div>
-                  ) : (
-                    <div className="flex items-center gap-3">
-                      <div className="w-11 h-11 rounded-xl bg-teal-700 text-white flex items-center justify-center shrink-0">
-                        <Navigation className="w-5 h-5" />
+                  </div>
+                ) : (
+                  <div className="bg-gradient-to-br from-teal-800 to-teal-900 text-white px-6 py-6 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-teal-200">
+                        Recommended time to leave
+                      </span>
+                      {q.should_leave_now || q.is_late ? (
+                        <span className="px-3 py-1 rounded-full text-xs font-bold bg-rose-500 text-white shadow-xs">
+                          Leave now
+                        </span>
+                      ) : q.minutes_until_departure !== null && q.minutes_until_departure !== undefined ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/15 text-white border border-white/20">
+                          <Clock className="w-3.5 h-3.5" />
+                          You can leave in approximately {Math.max(1, Math.round(q.minutes_until_departure))} minutes.
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
+                        <Navigation className="w-6 h-6 text-white" />
                       </div>
                       <div>
-                        <p className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+                        <p className="text-3xl sm:text-4xl font-extrabold tracking-tight">
                           {q.should_leave_now || q.is_late
                             ? 'Leave now'
                             : `Leave around ${q.recommended_departure_ist}`}
                         </p>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          Estimated travel time: <strong className="text-slate-700">{q.travel_duration_min} minutes</strong>{' '}
-                          • Arrival buffer: <strong className="text-slate-700">{q.arrival_buffer_min} minutes</strong>
+                        <p className="text-xs text-teal-100 mt-1">
+                          Estimated travel time: <strong>{q.travel_duration_min} minutes</strong> • Arrival buffer:{' '}
+                          <strong>{q.arrival_buffer_min} minutes</strong>
                         </p>
                       </div>
                     </div>
-                  )}
+                  </div>
+                )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 pt-1">
-                    <span>Source: {travelLabel}</span>
+                {/* Travel Source & Location Toggle */}
+                <div className="px-6 py-4 bg-white space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>Travel source: {travelLabel}</span>
                     {!showTravelOptions && (
                       <div className="flex items-center gap-3">
                         <button
@@ -474,7 +577,7 @@ export const PatientHomePage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setShowTravelOptions(false)}
-                          className="text-xs text-slate-500 hover:text-slate-800"
+                          className="text-xs text-slate-500 hover:text-slate-900"
                         >
                           Close
                         </button>
@@ -487,23 +590,47 @@ export const PatientHomePage: React.FC = () => {
                         <button
                           type="button"
                           onClick={handleUseCurrentLocation}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-teal-700 text-white rounded-lg text-xs font-semibold hover:bg-teal-800"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-teal-700 text-white rounded-xl text-xs font-semibold hover:bg-teal-800 shadow-xs"
                         >
                           <MapPin className="w-3.5 h-3.5" /> Use my current location
                         </button>
                         <button
                           type="button"
                           onClick={() => setShowManualForm(true)}
-                          className="px-3.5 py-2 bg-white border border-slate-300 text-slate-700 rounded-lg text-xs font-medium hover:bg-slate-100"
+                          className="px-3.5 py-2 bg-white border border-slate-300 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-100"
                         >
                           Enter travel time manually
                         </button>
                       </div>
 
-                      {locationNotice && <p className="text-xs text-slate-700">{locationNotice}</p>}
+                      {locationNotice && (
+                        <p className="text-xs text-slate-700 bg-white border border-slate-200 rounded-lg px-3 py-2">
+                          {locationNotice}
+                        </p>
+                      )}
 
                       {showManualForm && (
-                        <form onSubmit={handleSaveManualTravel} className="space-y-2 pt-1">
+                        <form onSubmit={handleSaveManualTravel} className="space-y-2.5 pt-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] text-slate-500 mr-1">Quick select:</span>
+                            {TRAVEL_PRESETS.map((m) => (
+                              <button
+                                key={m}
+                                type="button"
+                                onClick={() => {
+                                  setManualTravelInput(String(m));
+                                  setTravelValidationError('');
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-medium border ${
+                                  Number(manualTravelInput) === m
+                                    ? 'bg-slate-900 text-white border-slate-900'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                                }`}
+                              >
+                                {m} min
+                              </button>
+                            ))}
+                          </div>
                           <div className="flex flex-wrap items-end gap-2">
                             <div>
                               <label className="block text-xs text-slate-600 mb-1">
@@ -518,13 +645,13 @@ export const PatientHomePage: React.FC = () => {
                                   setManualTravelInput(e.target.value);
                                   setTravelValidationError('');
                                 }}
-                                className="w-36 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm"
+                                className="w-36 px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-sm"
                               />
                             </div>
                             <button
                               type="submit"
                               disabled={actionBusy}
-                              className="px-4 py-1.5 bg-slate-900 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 disabled:opacity-50"
+                              className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold hover:bg-slate-800 disabled:opacity-50"
                             >
                               Save travel time
                             </button>
@@ -540,118 +667,136 @@ export const PatientHomePage: React.FC = () => {
               </section>
             )}
 
-            {/* Checked-In Hospital Arrival Confirmation */}
+            {/* Checked-In Condition */}
             {isCheckedIn && (
-              <section className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-5 flex items-start gap-3 shadow-xs">
-                <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+              <section className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 flex items-start gap-3.5 shadow-xs">
+                <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-5 h-5" />
+                </div>
                 <div>
-                  <p className="text-sm font-semibold text-emerald-950">You are checked in at the hospital</p>
-                  <p className="text-xs text-emerald-800 mt-0.5">
+                  <p className="text-sm font-bold text-emerald-950">You are checked in at the hospital</p>
+                  <p className="text-xs text-emerald-800 mt-1 leading-relaxed">
                     {isDoctorPaused
                       ? 'Your doctor is temporarily unavailable. We are updating your estimated time.'
-                      : `Please stay near ${activeDoctor?.room || 'the OPD waiting area'}. We will notify you when the doctor is ready.`}
+                      : `Please stay near ${activeDoctor?.room || 'the OPD waiting area'}. We will notify you as soon as ${activeAppt.doctor_name} calls your token.`}
                   </p>
                 </div>
               </section>
             )}
 
-            {/* In Consultation Banner */}
+            {/* With Doctor Condition */}
             {isWithDoctor && (
-              <section className="bg-teal-50 border border-teal-200 rounded-2xl p-5 flex items-center gap-3 shadow-xs">
-                <Stethoscope className="w-5 h-5 text-teal-800 shrink-0" />
-                <p className="text-sm font-semibold text-teal-950">
-                  You are currently with {activeAppt.doctor_name}.
-                </p>
+              <section className="bg-teal-900 text-white rounded-2xl p-6 flex items-center gap-4 shadow-sm">
+                <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                  <Stethoscope className="w-6 h-6 text-teal-200" />
+                </div>
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-teal-200">Consultation Active</p>
+                  <p className="text-base font-bold mt-0.5">
+                    You are currently with {activeAppt.doctor_name}.
+                  </p>
+                </div>
               </section>
             )}
 
-            {/* C & D. LIVE QUEUE & APPROXIMATE CONSULTATION TIME (Only while active pre-consultation) */}
+            {/* C & D. LIVE QUEUE & APPROXIMATE CONSULTATION TIME */}
             {!isTerminal && !isWithDoctor && (
               <section className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-xs space-y-5">
-                <div className="grid grid-cols-3 gap-3 text-center bg-slate-50 rounded-xl p-3.5 border border-slate-100">
+                <div className="grid grid-cols-3 gap-3 text-center bg-slate-50 rounded-xl p-4 border border-slate-200/70">
                   <div>
-                    <p className="text-[11px] uppercase tracking-wide text-slate-500 font-medium">Your token</p>
-                    <p className="text-xl font-bold text-slate-900 mt-0.5">#{q.token_number}</p>
+                    <p className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold">Your token</p>
+                    <p className="text-2xl font-extrabold text-slate-900 mt-0.5">#{q.token_number}</p>
                   </div>
                   <div className="border-x border-slate-200">
-                    <p className="text-[11px] uppercase tracking-wide text-slate-500 font-medium">Patients ahead</p>
-                    <p className="text-xl font-bold text-slate-900 mt-0.5">{patientsAhead}</p>
+                    <p className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold">Patients ahead</p>
+                    <p className="text-2xl font-extrabold text-slate-900 mt-0.5">{patientsAhead}</p>
                   </div>
                   <div>
-                    <p className="text-[11px] uppercase tracking-wide text-slate-500 font-medium">Approx. wait</p>
-                    <p className="text-xl font-bold text-teal-800 mt-0.5">
+                    <p className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold">Approx. wait</p>
+                    <p className="text-2xl font-extrabold text-teal-800 mt-0.5">
                       {Math.round(q.estimated_wait_minutes ?? 0)} min
                     </p>
                   </div>
                 </div>
 
-                <div>
-                  <p className="text-base font-semibold text-slate-900">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-base font-bold text-slate-900">
                     Your consultation may begin around {q.estimated_consultation_start_ist || 'Pending'}.
                   </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    This is an estimate and can change if consultations take longer or the doctor becomes unavailable.
-                  </p>
+                  {q.eta_lower_start_ist && q.eta_upper_start_ist && (
+                    <span className="text-xs text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full">
+                      Expected range: {q.eta_lower_start_ist} – {q.eta_upper_start_ist}
+                    </span>
+                  )}
                 </div>
+                <p className="text-xs text-slate-500 -mt-3">
+                  This is an estimate and can change if consultations take longer or the doctor becomes unavailable.
+                </p>
 
-                {/* Simple queue progress indicator & 4-stage journey */}
-                <div className="space-y-2 pt-1">
-                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                {/* Progress Bar + 4-Stage Stepper */}
+                <div className="space-y-2.5 pt-1">
+                  <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-teal-600 rounded-full transition-all duration-300"
+                      className="h-full bg-teal-600 rounded-full transition-all duration-500"
                       style={{ width: `${progressPct}%` }}
                     />
                   </div>
-                  <div className="flex justify-between text-[11px] text-slate-500">
-                    <span className={journeyStage >= 1 ? 'text-teal-800 font-medium' : ''}>Confirmed</span>
-                    <span className={journeyStage >= 1 ? 'text-teal-800 font-medium' : ''}>Waiting</span>
-                    <span className={journeyStage >= 2 ? 'text-teal-800 font-medium' : ''}>Checked in</span>
-                    <span className={journeyStage >= 3 ? 'text-teal-800 font-medium' : ''}>With doctor</span>
+                  <div className="grid grid-cols-4 text-[11px] text-slate-400">
+                    <span className={journeyStage >= 1 ? 'text-teal-800 font-semibold' : ''}>1. Confirmed</span>
+                    <span className={`text-center ${journeyStage >= 2 ? 'text-teal-800 font-semibold' : ''}`}>
+                      2. Waiting
+                    </span>
+                    <span className={`text-center ${journeyStage >= 3 ? 'text-teal-800 font-semibold' : ''}`}>
+                      3. Checked in
+                    </span>
+                    <span className={`text-right ${journeyStage >= 4 ? 'text-teal-800 font-semibold' : ''}`}>
+                      4. With doctor
+                    </span>
                   </div>
                 </div>
               </section>
             )}
 
-            {/* B. ACTIVE APPOINTMENT CARD */}
+            {/* B. ACTIVE APPOINTMENT DETAILS & ACTIONS */}
             <section className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-xs space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2.5">
-                    <h2 className="text-base font-semibold text-slate-900">Token #{q.token_number}</h2>
+                    <h2 className="text-base font-bold text-slate-900">Token #{q.token_number}</h2>
                     <StatusBadge status={q.status} />
                   </div>
-                  <p className="text-sm font-medium text-slate-800">{activeAppt.doctor_name}</p>
+                  <p className="text-sm font-semibold text-slate-800">{activeAppt.doctor_name}</p>
                   <p className="text-xs text-slate-500">
                     {activeAppt.department_name || activeDoctor?.department_name || 'Outpatient Department'}
                   </p>
                 </div>
                 <div className="text-right text-xs text-slate-500 space-y-0.5">
-                  <p className="font-medium text-slate-700">{activeAppt.appointment_date}</p>
-                  <p>{activeAppt.hospital_name || 'Sanjeevani Apex Multispeciality Hospital (Demo)'}</p>
+                  <p className="font-semibold text-slate-800">{activeAppt.appointment_date}</p>
+                  <p>{activeAppt.hospital_name || 'Sanjeevani Outpatient Clinic'}</p>
                   <p>{activeAppt.hospital_address || '100 Feet Road, Indiranagar, Bengaluru'}</p>
                 </div>
               </div>
 
               {!isTerminal && !isWithDoctor ? (
-                <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                <div className="pt-3.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
                   {q.status === 'WAITING' ? (
                     <button
                       type="button"
                       disabled={actionBusy}
                       onClick={handleCheckIn}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-teal-700 text-white rounded-xl text-xs font-semibold hover:bg-teal-800 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-teal-700 text-white rounded-xl text-xs font-semibold hover:bg-teal-800 shadow-xs disabled:opacity-50"
                     >
                       <Check className="w-3.5 h-3.5" /> I have arrived (Check in)
                     </button>
                   ) : (
-                    <span className="text-xs text-emerald-700 font-medium">Checked in at hospital</span>
+                    <span className="text-xs text-emerald-700 font-semibold">Checked in at hospital</span>
                   )}
 
                   {!confirmingCancel ? (
                     <button
                       type="button"
                       onClick={() => setConfirmingCancel(true)}
-                      className="px-3.5 py-2 border border-rose-200 text-rose-700 rounded-xl text-xs font-medium hover:bg-rose-50"
+                      className="px-4 py-2 border border-rose-200 text-rose-700 rounded-xl text-xs font-semibold hover:bg-rose-50"
                     >
                       Cancel appointment
                     </button>
@@ -669,7 +814,7 @@ export const PatientHomePage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setConfirmingCancel(false)}
-                        className="px-3 py-1.5 border border-slate-200 text-slate-600 rounded-lg text-xs"
+                        className="px-3 py-1.5 border border-slate-200 text-slate-600 rounded-lg text-xs font-medium"
                       >
                         Keep
                       </button>
@@ -678,20 +823,20 @@ export const PatientHomePage: React.FC = () => {
                 </div>
               ) : (
                 isTerminal && (
-                  <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                  <div className="pt-3.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
                     <p className="text-xs text-slate-600">
                       {q.status === 'CANCELLED'
                         ? 'This appointment was cancelled.'
                         : q.status === 'COMPLETED'
-                        ? 'This consultation is completed.'
+                        ? `This consultation is completed${q.actual_duration_min ? ` (${q.actual_duration_min} min)` : ''}.`
                         : 'This appointment is no longer active.'}
                     </p>
                     <button
                       type="button"
                       onClick={() => setShowBooking(true)}
-                      className="px-4 py-2 bg-teal-700 text-white rounded-xl text-xs font-semibold hover:bg-teal-800"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-teal-700 text-white rounded-xl text-xs font-semibold hover:bg-teal-800 shadow-xs"
                     >
-                      Book Appointment
+                      <CalendarPlus className="w-3.5 h-3.5" /> Book Appointment
                     </button>
                   </div>
                 )

@@ -11,7 +11,13 @@ from app.utils.time_utils import daytime_anchor_utc
 
 @pytest.fixture()
 def client():
-    app = create_app(force_mock_db=True, seed_on_start=True)
+    from app.config import Config
+
+    class DemoTestConfig(Config):
+        DEMO_MODE = True
+        AUTO_BOOTSTRAP_CLINIC = True
+
+    app = create_app(config_class=DemoTestConfig, force_mock_db=True, seed_on_start=True)
     app.config["TESTING"] = True
     with app.test_client() as test_client:
         yield test_client

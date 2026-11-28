@@ -116,6 +116,11 @@ describe('Sanjeevani Patient Home Experience', () => {
     localStorage.setItem('sanjeevani_token', 'fake-jwt');
     vi.spyOn(apiModule.authApi, 'me').mockResolvedValue({ user: mockUser, doctor: null });
     vi.spyOn(apiModule.directoryApi, 'doctors').mockResolvedValue(mockDoctors);
+    vi.spyOn(apiModule.directoryApi, 'health').mockResolvedValue({
+      status: 'ok',
+      demo_mode: false,
+      ml: { model_available: true },
+    });
     vi.spyOn(apiModule.directoryApi, 'departments').mockResolvedValue(mockDepartments);
     vi.spyOn(apiModule.appointmentsApi, 'slots').mockResolvedValue(['10:30 AM', '11:30 AM']);
     vi.spyOn(apiModule.notificationsApi, 'list').mockResolvedValue({ notifications: [], unread_count: 0 });
@@ -285,6 +290,25 @@ describe('Sanjeevani Patient Home Experience', () => {
     renderHome();
 
     await waitFor(() => expect(screen.getByText('You are checked in at the hospital')).toBeInTheDocument());
+    expect(screen.queryByText(/Recommended time to leave/)).not.toBeInTheDocument();
+  });
+
+  it('shows active consultation state when patient is with doctor and hides departure advice', async () => {
+    const inConsultAppt = {
+      ...mockActiveAppointment,
+      queue_entry: {
+        ...mockActiveAppointment.queue_entry,
+        status: 'IN_CONSULTATION' as const,
+        recommended_departure_ist: null,
+      },
+    };
+    vi.spyOn(apiModule.appointmentsApi, 'list').mockResolvedValue([inConsultAppt]);
+
+    renderHome();
+
+    await waitFor(() =>
+      expect(screen.getByText(/You are currently with Dr\. Kavita Deshmukh\./)).toBeInTheDocument()
+    );
     expect(screen.queryByText(/Recommended time to leave/)).not.toBeInTheDocument();
   });
 
