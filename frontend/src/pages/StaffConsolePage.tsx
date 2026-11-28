@@ -65,7 +65,7 @@ export const StaffConsolePage: React.FC = () => {
   return (
     <>
       <Navbar />
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+      <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold text-slate-900">Staff Queue Console</h1>
@@ -149,7 +149,7 @@ export const StaffConsolePage: React.FC = () => {
                   <select
                     value={selectedDoctorId}
                     onChange={(e) => setSelectedDoctorId(e.target.value)}
-                    className="text-sm font-semibold text-slate-900 border border-slate-300 rounded-xl px-3 py-2 bg-white"
+                    className="w-full sm:w-auto text-sm font-semibold text-slate-900 border border-slate-300 rounded-xl px-3 py-2 bg-white"
                   >
                     {doctors.map((d) => (
                       <option key={d.id} value={d.id}>
@@ -190,7 +190,7 @@ export const StaffConsolePage: React.FC = () => {
                   )}
 
                   {!isPaused ? (
-                    <>
+                    <div className="flex flex-wrap items-center gap-2">
                       <select
                         value={pauseReason}
                         onChange={(e) => setPauseReason(e.target.value)}
@@ -218,9 +218,9 @@ export const StaffConsolePage: React.FC = () => {
                         }
                         className="inline-flex items-center gap-1 px-3.5 py-2 bg-amber-600 text-white rounded-xl text-xs font-semibold hover:bg-amber-700"
                       >
-                        <PauseCircle className="w-3.5 h-3.5" /> Pause doctor
+                        <PauseCircle className="w-3.5 h-3.5 shrink-0" /> Pause doctor
                       </button>
-                    </>
+                    </div>
                   ) : (
                     <button
                       disabled={busy}
@@ -232,7 +232,7 @@ export const StaffConsolePage: React.FC = () => {
                       }
                       className="inline-flex items-center gap-1 px-3.5 py-2 bg-teal-700 text-white rounded-xl text-xs font-semibold hover:bg-teal-800"
                     >
-                      <PlayCircle className="w-3.5 h-3.5" /> Resume doctor
+                      <PlayCircle className="w-3.5 h-3.5 shrink-0" /> Resume doctor
                     </button>
                   )}
 
@@ -240,9 +240,9 @@ export const StaffConsolePage: React.FC = () => {
                     <button
                       disabled={busy}
                       onClick={() => runAction(() => directoryApi.resetDemo(), 'Demo scenario reset.')}
-                      className="inline-flex items-center gap-1 px-3 py-2 border border-slate-300 text-slate-700 rounded-xl text-xs font-medium hover:bg-slate-50 ml-auto"
+                      className="inline-flex items-center gap-1 px-3 py-2 border border-slate-300 text-slate-700 rounded-xl text-xs font-medium hover:bg-slate-50 sm:ml-auto"
                     >
-                      <RotateCcw className="w-3.5 h-3.5" /> Reset Demo
+                      <RotateCcw className="w-3.5 h-3.5 shrink-0" /> Reset Demo
                     </button>
                   )}
                 </div>
@@ -250,86 +250,92 @@ export const StaffConsolePage: React.FC = () => {
             )}
 
             <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-              <table className="w-full text-sm text-left">
-                <thead className="bg-slate-50 text-xs text-slate-600 uppercase border-b border-slate-200">
-                  <tr>
-                    <th className="px-4 py-3">Token</th>
-                    <th className="px-4 py-3">Patient</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Est. Consultation</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {queue.length === 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[640px] text-sm text-left">
+                  <thead className="bg-slate-50 text-xs text-slate-600 uppercase border-b border-slate-200">
                     <tr>
-                      <td colSpan={5} className="px-4 py-8 text-center text-xs text-slate-500">
-                        No appointments queued for this doctor today.
-                      </td>
+                      <th className="px-4 py-3">Token</th>
+                      <th className="px-4 py-3">Patient</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Est. Consultation</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
-                  ) : (
-                    queue.map((q) => (
-                      <tr key={q.id} className="hover:bg-slate-50/70">
-                        <td className="px-4 py-3 font-bold">#{q.token_number}</td>
-                        <td className="px-4 py-3 font-medium text-slate-900">{q.patient_name}</td>
-                        <td className="px-4 py-3">
-                          <StatusBadge status={q.status} />
-                        </td>
-                        <td className="px-4 py-3 text-slate-700">{q.estimated_consultation_start_ist || '—'}</td>
-                        <td className="px-4 py-3 text-right space-x-2.5">
-                          {['WAITING', 'CHECKED_IN', 'DELAYED'].includes(q.status) && (
-                            <>
-                              {q.status === 'WAITING' && (
-                                <button
-                                  onClick={() =>
-                                    runAction(() => queueApi.checkIn(q.id), `Token #${q.token_number} checked in.`)
-                                  }
-                                  className="text-xs font-medium text-teal-700 hover:underline"
-                                >
-                                  Check in
-                                </button>
-                              )}
-                              <button
-                                onClick={() =>
-                                  runAction(
-                                    () => queueApi.updateStatus(q.id, 'EMERGENCY'),
-                                    `Token #${q.token_number} prioritized as Emergency.`
-                                  )
-                                }
-                                className="text-xs font-medium text-rose-700 hover:underline"
-                              >
-                                Emergency
-                              </button>
-                              <button
-                                onClick={() =>
-                                  runAction(
-                                    () => queueApi.updateStatus(q.id, 'DELAYED'),
-                                    `Token #${q.token_number} marked Delayed.`
-                                  )
-                                }
-                                className="text-xs font-medium text-amber-700 hover:underline"
-                              >
-                                Delayed
-                              </button>
-                              <button
-                                onClick={() =>
-                                  runAction(
-                                    () => queueApi.updateStatus(q.id, 'NO_SHOW'),
-                                    `Token #${q.token_number} marked No-show.`
-                                  )
-                                }
-                                className="text-xs font-medium text-slate-500 hover:underline"
-                              >
-                                No-show
-                              </button>
-                            </>
-                          )}
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {queue.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-8 text-center text-xs text-slate-500">
+                          No appointments queued for this doctor today.
                         </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                    ) : (
+                      queue.map((q) => (
+                        <tr key={q.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3 font-bold whitespace-nowrap">#{q.token_number}</td>
+                          <td className="px-4 py-3 font-medium text-slate-900 whitespace-nowrap">
+                            {q.patient_name}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <StatusBadge status={q.status} />
+                          </td>
+                          <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
+                            {q.estimated_consultation_start_ist || '—'}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {['WAITING', 'CHECKED_IN', 'DELAYED'].includes(q.status) && (
+                              <div className="inline-flex flex-wrap justify-end gap-1.5">
+                                {q.status === 'WAITING' && (
+                                  <button
+                                    onClick={() =>
+                                      runAction(() => queueApi.checkIn(q.id), `Token #${q.token_number} checked in.`)
+                                    }
+                                    className="px-2 py-1 rounded-md border border-teal-200 bg-teal-50 text-xs font-medium text-teal-800 hover:bg-teal-100"
+                                  >
+                                    Check in
+                                  </button>
+                                )}
+                                <button
+                                  onClick={() =>
+                                    runAction(
+                                      () => queueApi.updateStatus(q.id, 'EMERGENCY'),
+                                      `Token #${q.token_number} prioritized as Emergency.`
+                                    )
+                                  }
+                                  className="px-2 py-1 rounded-md border border-rose-200 bg-rose-50 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                                >
+                                  Emergency
+                                </button>
+                                <button
+                                  onClick={() =>
+                                    runAction(
+                                      () => queueApi.updateStatus(q.id, 'DELAYED'),
+                                      `Token #${q.token_number} marked Delayed.`
+                                    )
+                                  }
+                                  className="px-2 py-1 rounded-md border border-amber-200 bg-amber-50 text-xs font-medium text-amber-800 hover:bg-amber-100"
+                                >
+                                  Delayed
+                                </button>
+                                <button
+                                  onClick={() =>
+                                    runAction(
+                                      () => queueApi.updateStatus(q.id, 'NO_SHOW'),
+                                      `Token #${q.token_number} marked No-show.`
+                                    )
+                                  }
+                                  className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                                >
+                                  No-show
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </>
         )}

@@ -1,17 +1,19 @@
 @import "tailwindcss";
 
 @layer base {
+  html,
   body {
     font-family: "Plus Jakarta Sans", Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    background-color: #f4f7f9;
+    background-color: #f8fafc;
     color: #0f172a;
+    overflow-x: clip;
   }
 
   button,
   a,
   input,
   select {
-    transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+    transition-property: color, background-color, border-color, box-shadow, opacity;
     transition-duration: 150ms;
   }
 }

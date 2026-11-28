@@ -21,46 +21,46 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { user, logout } = useAuth();
 
   return (
-    <header className="bg-white/95 backdrop-blur-md border-b border-slate-200/90 sticky top-0 z-30">
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
-        <Link to="/" className="flex items-center gap-3 group">
-          <div className="w-10 h-10 rounded-xl bg-teal-700 text-white flex items-center justify-center shadow-sm group-hover:bg-teal-800">
+    <header className="bg-white/95 backdrop-blur-md border-b border-slate-200 sticky top-0 z-30">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+        <Link to="/" className="flex items-center gap-3 min-w-0 group">
+          <div className="w-10 h-10 rounded-xl bg-teal-700 text-white flex items-center justify-center shadow-sm shrink-0 group-hover:bg-teal-800">
             <HeartPulse className="w-5 h-5" />
           </div>
-          <div className="leading-tight">
+          <div className="min-w-0 leading-tight">
             <div className="flex items-center gap-2">
-              <span className="font-bold text-slate-900 text-lg tracking-tight">Sanjeevani</span>
+              <span className="font-bold text-slate-900 text-lg tracking-tight truncate">Sanjeevani</span>
               {user && liveConnected && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-700">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-700 shrink-0">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   Live
                 </span>
               )}
             </div>
-            <span className="text-[11px] text-slate-500 hidden sm:block">
+            <span className="text-[11px] text-slate-500 hidden md:block truncate">
               Predictive OPD Queue &amp; Arrival Timing
             </span>
           </div>
         </Link>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
           {user ? (
             <>
-              <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-100 border border-slate-200/70">
-                <span className="w-5 h-5 rounded-full bg-teal-700 text-white text-[10px] font-bold flex items-center justify-center">
+              <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-100 border border-slate-200/80 max-w-[200px]">
+                <span className="w-5 h-5 rounded-full bg-teal-700 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
                   {user.name.charAt(0).toUpperCase()}
                 </span>
-                <span className="text-xs font-semibold text-slate-800">{user.name}</span>
+                <span className="text-xs font-semibold text-slate-800 truncate">{user.name}</span>
               </div>
 
               {showBookButton && onStartBooking && (
                 <button
                   type="button"
                   onClick={onStartBooking}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 shadow-sm"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 shadow-sm shrink-0"
                 >
                   <CalendarPlus className="w-3.5 h-3.5" />
-                  Book Appointment
+                  <span>Book Appointment</span>
                 </button>
               )}
 
@@ -69,7 +69,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   type="button"
                   onClick={onOpenNotifications}
                   aria-label="Open notifications"
-                  className="relative p-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-xs"
+                  className="relative p-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-xs shrink-0"
                 >
                   <Bell className="w-4 h-4" />
                   {unreadCount > 0 && (
@@ -85,7 +85,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 onClick={logout}
                 aria-label="Sign out"
                 title="Sign out"
-                className="p-2.5 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                className="p-2.5 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 shrink-0"
               >
                 <LogOut className="w-4 h-4" />
               </button>
