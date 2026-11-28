@@ -42,6 +42,26 @@ export const appointmentsApi = {
   update: (id: string, payload: Record<string, unknown>) =>
     api.patch(`/appointments/${id}`, payload).then((r) => r.data.appointment),
   cancel: (id: string) => api.delete(`/appointments/${id}`).then((r) => r.data),
+  transcribeAudio: (audioBlob: Blob, filename = 'symptom-recording.webm') => {
+    const formData = new FormData();
+    formData.append('audio', audioBlob, filename);
+    return api
+      .post('/appointments/transcribe-audio', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 30000,
+      })
+      .then((r) => r.data);
+  },
+};
+
+export const predictionsApi = {
+  waitTime: (payload: Record<string, unknown>) =>
+    api.post('/predictions/wait-time', payload).then((r) => r.data),
+  consultationDuration: (payload: Record<string, unknown>) =>
+    api.post('/predictions/consultation-duration', payload).then((r) => r.data),
+  modelStatus: () => api.get('/predictions/model-status').then((r) => r.data),
+  retrain: (sync = false) =>
+    api.post('/predictions/retrain', { force: true, sync }).then((r) => r.data),
 };
 
 export const travelApi = {

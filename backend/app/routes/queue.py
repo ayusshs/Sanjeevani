@@ -15,16 +15,18 @@ queue_bp = Blueprint("queue", __name__, url_prefix="/api/queue")
 
 
 def _redact_for_public_queue(entries: list[dict], role: str | None, current_user_id: str | None) -> list[dict]:
-    """Protect sensitive clinical flags while showing operational queue columns."""
+    """Protect sensitive clinical flags and symptom text while showing operational queue columns."""
     out = []
     for item in entries:
         copy = dict(item)
-        # Ordinary patients only see their own full explanation/travel details; others see anonymized label or initials
         if role not in {"doctor", "admin"} and copy.get("patient_id") != current_user_id:
             parts = str(copy.get("patient_name") or "Patient").split()
             copy["patient_display_name"] = (
                 f"{parts[0]} {parts[1][0]}." if len(parts) > 1 else parts[0]
             )
+            copy.pop("problem_description", None)
+            copy.pop("confirmed_symptom_text", None)
+            copy.pop("prediction_explanation", None)
         else:
             copy["patient_display_name"] = copy.get("patient_name")
         out.append(copy)

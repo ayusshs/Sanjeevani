@@ -1,12 +1,14 @@
-"""Appointment booking, viewing, travel update, and cancellation endpoints."""
+"""Appointment booking, symptom description, audio transcription, travel update, and cancellation."""
 
 from __future__ import annotations
 
+import requests
 from bson import ObjectId
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
 
 from app.auth.decorators import get_current_user_doc
+from app.config import Config
 from app.db import get_db
 from app.notifications.service import create_notification
 from app.queue_engine.engine import recalculate_doctor_queue
@@ -34,6 +36,69 @@ def list_available_slots():
             ]
         }
     ), 200
+
+
+@appointments_bp.post("/transcribe-audio")
+@jwt_required()
+def transcribe_audio():
+    """Transcribe temporary patient audio in-memory without storing raw audio or logging text."""
+    audio_file = request.files.get("audio") or request.files.get("file")
+    if not audio_file:
+        return jsonify({"error": "Audio file is required"}), 400
+
+    audio_bytes = audio_file.read(10 * 1024 * 1024 + 1)
+    if len(audio_bytes) > 10 * 1024 * 1024:
+        return jsonify({"error": "Audio recording exceeds 10 MB limit"}), 400
+    if not audio_bytes:
+        return jsonify({"error": "Empty audio recording"}), 400
+
+    api_key = current_app.config.get("OPENAI_API_KEY") or Config.OPENAI_API_KEY
+    if not api_key:
+        return jsonify(
+            {
+                "transcription_available": False,
+                "transcript": "",
+                "text": "",
+                "message": (
+                    "Server speech-to-text is not configured (OPENAI_API_KEY missing). "
+                    "You can play back your recording and type or edit your symptoms below."
+                ),
+            }
+        ), 200
+
+    try:
+        resp = requests.post(
+            "https://api.openai.com/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            files={
+                "file": (
+                    audio_file.filename or "symptom-note.webm",
+                    audio_bytes,
+                    audio_file.mimetype or "audio/webm",
+                )
+            },
+            data={"model": "whisper-1"},
+            timeout=20,
+        )
+        if resp.ok:
+            transcript = str(resp.json().get("text") or "").strip()
+            return jsonify({"transcription_available": True, "transcript": transcript, "text": transcript}), 200
+        return jsonify(
+            {
+                "transcription_available": False,
+                "transcript": "",
+                "text": "",
+                "message": "Audio transcription service returned an error. Please type your description below.",
+            }
+        ), 502
+    except Exception:
+        return jsonify(
+            {
+                "transcription_available": False,
+                "text": "",
+                "message": "Audio transcription service unavailable. Please type your description below.",
+            }
+        ), 503
 
 
 @appointments_bp.post("")
@@ -68,6 +133,8 @@ def create_appointment():
             visit_no=int(data["visit_no"]) if data.get("visit_no") is not None else None,
             is_primary_cancer=data.get("is_primary_cancer"),
             is_secondary_cancer=data.get("is_secondary_cancer"),
+            problem_description=data.get("problem_description"),
+            confirmed_symptom_text=data.get("confirmed_symptom_text"),
         )
         return jsonify(result), 201
     except DuplicateAppointmentError as exc:
@@ -150,7 +217,7 @@ def update_appointment(appointment_id: str):
         return jsonify({"error": "Access denied"}), 403
 
     if appt.get("status") in {"CANCELLED", "COMPLETED"}:
-        return jsonify({"error": f"Cannot update travel time for {appt['status']} appointment"}), 400
+        return jsonify({"error": f"Cannot update {appt['status']} appointment"}), 400
 
     data = request.get_json(silent=True) or {}
     updates: dict = {"updated_at": utc_now()}
@@ -160,6 +227,12 @@ def update_appointment(appointment_id: str):
         updates["travel_source"] = str(data.get("travel_source") or "patient_provided")
     if data.get("arrival_buffer_min") is not None:
         updates["arrival_buffer_min"] = max(0, int(data["arrival_buffer_min"]))
+    if data.get("confirmed_symptom_text") is not None or data.get("problem_description") is not None:
+        symptom = " ".join(
+            str(data.get("confirmed_symptom_text") or data.get("problem_description") or "").split()
+        )[:1000]
+        updates["confirmed_symptom_text"] = symptom
+        updates["problem_description"] = symptom
 
     db.appointments.update_one({"_id": ObjectId(appointment_id)}, {"$set": updates})
     db.queue_entries.update_one({"appointment_id": appointment_id}, {"$set": updates})
@@ -168,12 +241,12 @@ def update_appointment(appointment_id: str):
         appt["doctor_id"],
         appt["appointment_date"],
         notify_eta_changes=False,
-        reason="travel_duration_updated",
+        reason="appointment_updated",
     )
     updated_appt = db.appointments.find_one({"_id": ObjectId(appointment_id)})
     updated_q = next((q for q in queue if q["appointment_id"] == appointment_id), None)
 
-    if updated_q and updated_q.get("recommended_departure_ist"):
+    if data.get("travel_duration_min") is not None and updated_q and updated_q.get("recommended_departure_ist"):
         create_notification(
             user_id=str(appt["patient_id"]),
             notif_type="departure_recommended",

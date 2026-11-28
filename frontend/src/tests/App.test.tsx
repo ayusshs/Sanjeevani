@@ -124,6 +124,13 @@ describe('Sanjeevani Patient Home Experience', () => {
     vi.spyOn(apiModule.directoryApi, 'departments').mockResolvedValue(mockDepartments);
     vi.spyOn(apiModule.appointmentsApi, 'slots').mockResolvedValue(['10:30 AM', '11:30 AM']);
     vi.spyOn(apiModule.notificationsApi, 'list').mockResolvedValue({ notifications: [], unread_count: 0 });
+    vi.spyOn(apiModule.predictionsApi, 'waitTime').mockResolvedValue({
+      predicted_duration_min: 14,
+      estimated_wait_minutes: 28,
+      patients_ahead: 2,
+      prediction_source: 'doctor_historical_average',
+      prediction_label: "Estimated from doctor's recent appointments",
+    });
   });
 
   it('displays token, patients ahead, consultation estimate, and departure recommendation without requesting location automatically', async () => {
@@ -320,5 +327,92 @@ describe('Sanjeevani Patient Home Experience', () => {
     await waitFor(() =>
       expect(screen.getByText(/Unable to reach the Sanjeevani server right now/)).toBeInTheDocument()
     );
+  });
+
+  it('captures text symptoms, handles microphone permission denial gracefully, and previews consultation duration & wait time', async () => {
+    vi.spyOn(apiModule.appointmentsApi, 'list').mockResolvedValue([]);
+    const createSpy = vi.spyOn(apiModule.appointmentsApi, 'create').mockResolvedValue({
+      appointment: {
+        ...mockActiveAppointment,
+        confirmed_symptom_text: 'Fever and headache since yesterday',
+        prediction_label: "Estimated from doctor's recent appointments",
+      },
+      queue_entry: {
+        ...mockActiveAppointment.queue_entry,
+        confirmed_symptom_text: 'Fever and headache since yesterday',
+        prediction_label: "Estimated from doctor's recent appointments",
+      },
+      prediction: { predicted_duration_min: 14 },
+    });
+
+    // Mock MediaRecorder + denied getUserMedia
+    Object.defineProperty(globalThis, 'MediaRecorder', {
+      value: vi.fn(),
+      configurable: true,
+    });
+    const deniedErr = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+    Object.defineProperty(globalThis.navigator, 'mediaDevices', {
+      value: { getUserMedia: vi.fn().mockRejectedValue(deniedErr) },
+      configurable: true,
+    });
+
+    const user = userEvent.setup();
+    renderHome();
+
+    await waitFor(() => expect(screen.getAllByText('Book Appointment').length).toBeGreaterThan(0));
+    await user.click(screen.getAllByText('Book Appointment')[0]);
+
+    // Step 1 -> 2 -> 3 -> 4
+    await waitFor(() => expect(screen.getByText('1. Choose department')).toBeInTheDocument());
+    await user.click(screen.getByText('Next'));
+    await waitFor(() => expect(screen.getByText('2. Choose doctor')).toBeInTheDocument());
+    await user.click(screen.getByText('Next'));
+    await waitFor(() => expect(screen.getByText('3. Choose date and slot')).toBeInTheDocument());
+    await user.click(screen.getByText('Next'));
+
+    // Step 4: try voice recording -> graceful permission error, then type problem text
+    await waitFor(() => expect(screen.getByText('Record voice')).toBeInTheDocument());
+    await user.click(screen.getByText('Record voice'));
+    await waitFor(() =>
+      expect(screen.getByText(/Microphone permission was denied\. You can still type your problem description below\./)).toBeInTheDocument()
+    );
+
+    const textarea = screen.getByLabelText(/Describe your symptoms or medical concern/i);
+    await user.type(textarea, 'Fever and headache since yesterday');
+    await user.click(screen.getByText('I confirm this symptom description is accurate'));
+
+    // Step 5: verify estimated duration and waiting time preview from backend
+    await user.click(screen.getByText('Review & Confirm'));
+    await waitFor(() => expect(screen.getByText('~14 minutes')).toBeInTheDocument());
+    expect(screen.getByText(/~28 minutes \(2 ahead\)/)).toBeInTheDocument();
+    expect(screen.getByText("Estimated from doctor's recent appointments")).toBeInTheDocument();
+
+    // Confirm -> verify symptom text sent to appointmentsApi.create
+    vi.spyOn(apiModule.appointmentsApi, 'list').mockResolvedValue([
+      {
+        ...mockActiveAppointment,
+        confirmed_symptom_text: 'Fever and headache since yesterday',
+        prediction_label: "Estimated from doctor's recent appointments",
+        queue_entry: {
+          ...mockActiveAppointment.queue_entry,
+          confirmed_symptom_text: 'Fever and headache since yesterday',
+          prediction_label: "Estimated from doctor's recent appointments",
+        },
+      },
+    ]);
+    await user.click(screen.getByText('Confirm Appointment'));
+    await waitFor(() =>
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          problem_description: 'Fever and headache since yesterday',
+          confirmed_symptom_text: 'Fever and headache since yesterday',
+        })
+      )
+    );
+
+    // Home card shows shared symptoms and estimated consultation duration
+    await waitFor(() => expect(screen.getByText('Your shared symptoms')).toBeInTheDocument());
+    expect(screen.getByText('Fever and headache since yesterday')).toBeInTheDocument();
+    expect(screen.getByText('12 minutes')).toBeInTheDocument();
   });
 });

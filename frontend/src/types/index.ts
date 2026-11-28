@@ -97,6 +97,10 @@ export interface QueueEntry {
   pause_overhead_min?: number;
   actual_duration_min?: number;
   is_synthetic_demo?: boolean;
+  confirmed_symptom_text?: string;
+  problem_description?: string;
+  prediction_source?: string;
+  prediction_label?: string;
 }
 
 export interface Appointment {
@@ -121,6 +125,10 @@ export interface Appointment {
   travel_duration_min: number;
   travel_source: string;
   arrival_buffer_min: number;
+  confirmed_symptom_text?: string;
+  problem_description?: string;
+  prediction_source?: string;
+  prediction_label?: string;
   queue_entry?: QueueEntry | null;
 }
 

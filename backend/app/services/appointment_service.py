@@ -1,4 +1,4 @@
-"""Shared appointment creation, ML duration prediction, duplicate guard, and queue insertion."""
+"""Shared appointment creation, symptom text storage, duration prediction, and queue insertion."""
 
 from __future__ import annotations
 
@@ -10,13 +10,19 @@ from app.config import Config
 from app.db import get_db
 from app.notifications.service import create_notification
 from app.queue_engine.engine import ACTIVE_WAITING_STATUSES, recalculate_doctor_queue
-from app.services.ml_service import run_duration_prediction
+from app.services.ml_service import predict_appointment_duration_smart
 from app.services.travel_service import resolve_travel_estimate
 from app.utils.time_utils import IST, ist_today_str, serialize_doc, utc_now
 
 
 class DuplicateAppointmentError(ValueError):
     """Raised when a patient attempts to book a duplicate active appointment with the same doctor."""
+
+
+def _sanitize_problem_text(text: Any) -> str:
+    if not text:
+        return ""
+    return " ".join(str(text).strip().split())[:1000]
 
 
 def _patient_prior_stats(patient_id: str) -> dict[str, Any]:
@@ -65,10 +71,12 @@ def create_appointment_and_enqueue(
     visit_no: int | None = None,
     is_primary_cancer: bool | None = None,
     is_secondary_cancer: bool | None = None,
+    problem_description: str | None = None,
+    confirmed_symptom_text: str | None = None,
     initial_status: str = "WAITING",
     notify: bool = True,
 ) -> dict[str, Any]:
-    """Create an appointment, predict duration via trained ML model, enqueue, and recalculate."""
+    """Create an appointment, predict duration via ML/cold-start hierarchy, enqueue, and recalculate."""
     db = get_db()
     target_date = appointment_date or ist_today_str()
 
@@ -79,7 +87,6 @@ def create_appointment_and_enqueue(
 
     patient_id = str(patient_user["_id"])
 
-    # Prevent duplicate active bookings for the same patient, doctor, and date
     if initial_status not in {"COMPLETED", "CANCELLED"}:
         active_statuses = list(ACTIVE_WAITING_STATUSES | {"IN_CONSULTATION"})
         duplicate = db.queue_entries.find_one(
@@ -95,7 +102,11 @@ def create_appointment_and_enqueue(
                 f"You already have an active appointment (Token #{duplicate['token_number']}) with {doctor['name']} on {target_date}."
             )
 
-    hospital = db.hospitals.find_one({"_id": ObjectId(doctor["hospital_id"])}) if ObjectId.is_valid(str(doctor["hospital_id"])) else None
+    hospital = (
+        db.hospitals.find_one({"_id": ObjectId(doctor["hospital_id"])})
+        if ObjectId.is_valid(str(doctor["hospital_id"]))
+        else None
+    )
 
     now_ist = utc_now().astimezone(IST)
     am_pm = "morning" if ("AM" in slot_label.upper() or now_ist.hour < 12) else "afternoon"
@@ -103,7 +114,13 @@ def create_appointment_and_enqueue(
     prior = _patient_prior_stats(patient_id)
     effective_visit_no = int(visit_no) if visit_no else (prior["hist_visit_count"] + 1)
 
+    clean_problem = _sanitize_problem_text(problem_description or confirmed_symptom_text)
+    clean_confirmed = _sanitize_problem_text(confirmed_symptom_text or problem_description)
+
     ml_features = {
+        "doctor_id": str(doctor["_id"]),
+        "department_id": str(doctor["department_id"]),
+        "visit_type": visit_type,
         "visit_no": effective_visit_no,
         "gender": patient_user.get("gender", "F"),
         "is_primary_cancer": (
@@ -124,12 +141,15 @@ def create_appointment_and_enqueue(
         "hist_visit_count": prior["hist_visit_count"],
         "hist_avg_duration_min": prior["hist_avg_duration_min"],
         "hist_last_duration_min": prior["hist_last_duration_min"],
+        "problem_description": clean_problem,
+        "confirmed_symptom_text": clean_confirmed,
     }
 
-    prediction = run_duration_prediction(
+    prediction = predict_appointment_duration_smart(
         ml_features,
         patient_id=patient_id,
         persist=False,
+        allow_fallback=True,
     )
 
     travel_info = resolve_travel_estimate(
@@ -148,8 +168,8 @@ def create_appointment_and_enqueue(
         "patient_id": patient_id,
         "patient_name": patient_user["name"],
         "hospital_id": str(doctor["hospital_id"]),
-        "hospital_name": hospital["name"] if hospital else "Sanjeevani Apex Multispeciality Hospital (Demo)",
-        "hospital_address": hospital["address"] if hospital else "Demo Outpatient Facility",
+        "hospital_name": hospital["name"] if hospital else "Sanjeevani Outpatient Clinic",
+        "hospital_address": hospital["address"] if hospital else "100 Feet Road, Indiranagar, Bengaluru",
         "department_id": str(doctor["department_id"]),
         "department_name": doctor.get("department_name", "Outpatient Department"),
         "doctor_id": str(doctor["_id"]),
@@ -160,10 +180,17 @@ def create_appointment_and_enqueue(
         "visit_no": effective_visit_no,
         "token_number": token_num,
         "status": "CONFIRMED" if initial_status != "COMPLETED" else "COMPLETED",
+        "problem_description": clean_problem,
+        "confirmed_symptom_text": clean_confirmed,
+        "actual_consultation_start_time": None,
+        "actual_consultation_end_time": None,
+        "actual_duration_min": None,
         "predicted_duration_min": prediction["predicted_duration_min"],
         "lower_bound_min": prediction["lower_bound_min"],
         "upper_bound_min": prediction["upper_bound_min"],
         "model_version": prediction["model_version"],
+        "prediction_source": prediction.get("prediction_source", "ml_model_research"),
+        "prediction_label": prediction.get("prediction_label", "Pre-trained outpatient ML model"),
         "prediction_explanation": prediction["explanation"],
         "travel_duration_min": travel_info["travel_duration_min"],
         "travel_source": travel_info["travel_source"],
@@ -180,12 +207,18 @@ def create_appointment_and_enqueue(
         {
             "appointment_id": appt_id,
             "patient_id": patient_id,
-            "input_features": ml_features,
+            "input_features": {
+                k: v
+                for k, v in ml_features.items()
+                if k not in {"problem_description", "confirmed_symptom_text"}
+            },
             "predicted_duration_min": prediction["predicted_duration_min"],
             "lower_bound_min": prediction["lower_bound_min"],
             "upper_bound_min": prediction["upper_bound_min"],
             "model_name": prediction["model_name"],
             "model_version": prediction["model_version"],
+            "prediction_source": prediction.get("prediction_source"),
+            "prediction_label": prediction.get("prediction_label"),
             "explanation": prediction["explanation"],
             "created_at": now,
         }
@@ -206,10 +239,13 @@ def create_appointment_and_enqueue(
         "visit_no": effective_visit_no,
         "status": initial_status,
         "is_emergency": initial_status == "EMERGENCY",
+        "confirmed_symptom_text": clean_confirmed,
         "predicted_duration_min": prediction["predicted_duration_min"],
         "lower_bound_min": prediction["lower_bound_min"],
         "upper_bound_min": prediction["upper_bound_min"],
         "model_version": prediction["model_version"],
+        "prediction_source": prediction.get("prediction_source", "ml_model_research"),
+        "prediction_label": prediction.get("prediction_label", "Pre-trained outpatient ML model"),
         "prediction_explanation": prediction["explanation"],
         "travel_duration_min": travel_info["travel_duration_min"],
         "travel_source": travel_info["travel_source"],

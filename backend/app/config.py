@@ -47,7 +47,17 @@ class Config:
     ML_METADATA_PATH = Path(
         os.getenv("ML_METADATA_PATH", str(BASE_DIR / "ml" / "model_metadata.json"))
     )
+    ADAPTIVE_MODEL_PATH = Path(
+        os.getenv("ADAPTIVE_MODEL_PATH", str(BASE_DIR / "ml" / "models" / "adaptive_consultation_model.joblib"))
+    )
+    ADAPTIVE_METADATA_PATH = Path(
+        os.getenv("ADAPTIVE_METADATA_PATH", str(BASE_DIR / "ml" / "adaptive_model_metadata.json"))
+    )
+    MIN_ADAPTIVE_TRAINING_RECORDS = int(os.getenv("MIN_ADAPTIVE_TRAINING_RECORDS", "20"))
+    ADAPTIVE_RETRAIN_DELTA = int(os.getenv("ADAPTIVE_RETRAIN_DELTA", "5"))
+    DEFAULT_CONSULTATION_DURATION_MIN = float(os.getenv("DEFAULT_CONSULTATION_DURATION_MIN", "12.0"))
 
+    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
     ORS_API_KEY = os.getenv("ORS_API_KEY", "").strip()
     FCM_SERVER_KEY = os.getenv("FCM_SERVER_KEY", "").strip()
     DEFAULT_ARRIVAL_BUFFER_MIN = int(os.getenv("DEFAULT_ARRIVAL_BUFFER_MIN", "5"))

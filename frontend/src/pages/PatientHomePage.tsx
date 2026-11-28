@@ -771,6 +771,17 @@ export const PatientHomePage: React.FC = () => {
                             </span>
                           )}
                         </div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700 pt-0.5">
+                          <span className="font-medium">
+                            Estimated consultation duration:{' '}
+                            <strong>{Math.round(q.predicted_duration_min)} minutes</strong>
+                          </span>
+                          {q.prediction_label && (
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 text-[11px]">
+                              {q.prediction_label}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs text-slate-500 leading-relaxed">
                           This is an estimate and can change if consultations take longer or the doctor becomes
                           unavailable.
@@ -841,6 +852,17 @@ export const PatientHomePage: React.FC = () => {
                         <p>{activeAppt.hospital_address || '100 Feet Road, Indiranagar, Bengaluru'}</p>
                       </div>
                     </div>
+
+                    {(activeAppt.confirmed_symptom_text || q.confirmed_symptom_text) && (
+                      <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 space-y-1">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                          Your shared symptoms
+                        </p>
+                        <p className="text-xs text-slate-700 leading-relaxed">
+                          {activeAppt.confirmed_symptom_text || q.confirmed_symptom_text}
+                        </p>
+                      </div>
+                    )}
 
                     {!isTerminal && !isWithDoctor ? (
                       <div className="flex flex-col gap-2.5">

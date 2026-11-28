@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { PauseCircle, PlayCircle, RotateCcw, Shield } from 'lucide-react';
+import { Brain, PauseCircle, PlayCircle, RefreshCw, RotateCcw, Shield } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useLiveQueue } from '../hooks/useLiveQueue';
-import { directoryApi, doctorActionsApi, queueApi } from '../services/api';
+import { directoryApi, doctorActionsApi, predictionsApi, queueApi } from '../services/api';
 
 export const StaffConsolePage: React.FC = () => {
   const { user, login } = useAuth();
@@ -20,6 +20,25 @@ export const StaffConsolePage: React.FC = () => {
   const [email, setEmail] = useState('doctor.kavita@sanjeevani.demo');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [modelStatus, setModelStatus] = useState<{
+    adaptive_model?: {
+      model_available?: boolean;
+      valid_completed_records?: number;
+      min_records_required?: number;
+      selected_model?: string;
+      model_version?: string;
+      val_mae?: number | null;
+      status?: string;
+    };
+    active_strategy?: string;
+  } | null>(null);
+
+  const loadModelStatus = () => {
+    predictionsApi
+      .modelStatus()
+      .then((res) => setModelStatus(res))
+      .catch(() => {});
+  };
 
   useEffect(() => {
     directoryApi
@@ -27,6 +46,12 @@ export const StaffConsolePage: React.FC = () => {
       .then((res) => setDemoMode(Boolean(res?.demo_mode)))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (user?.role === 'doctor' || user?.role === 'admin') {
+      loadModelStatus();
+    }
+  }, [user]);
 
   useEffect(() => {
     if (!selectedDoctorId && doctors.length > 0) {
@@ -246,18 +271,55 @@ export const StaffConsolePage: React.FC = () => {
                     </button>
                   )}
                 </div>
+            </div>
+            )}
+
+            {modelStatus?.adaptive_model && (
+              <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+                <div className="flex items-start gap-2.5">
+                  <Brain className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                  <div className="text-xs text-slate-600 space-y-0.5">
+                    <p className="font-semibold text-slate-900">
+                      Duration Prediction Engine:{' '}
+                      {modelStatus.adaptive_model.model_available
+                        ? `Adaptive ML Active (${modelStatus.adaptive_model.selected_model || 'Trained'}, MAE ${
+                            modelStatus.adaptive_model.val_mae ?? '—'
+                          } min)`
+                        : `Cold-Start Hierarchy (${modelStatus.adaptive_model.valid_completed_records ?? 0}/${
+                            modelStatus.adaptive_model.min_records_required ?? 20
+                          } completed visits for adaptive ML)`}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Strategy: {modelStatus.active_strategy || 'historical_or_research_fallback'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    runAction(async () => {
+                      const res = await predictionsApi.retrain(true);
+                      loadModelStatus();
+                      return res;
+                    }, 'Checked completed records and refreshed duration model status.')
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 shrink-0" /> Retrain Duration Model
+                </button>
               </div>
             )}
 
             <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[640px] text-sm text-left">
-                  <thead className="bg-slate-50 text-xs text-slate-600 uppercase border-b border-slate-200">
+                    <thead className="bg-slate-50 text-xs text-slate-600 uppercase border-b border-slate-200">
                     <tr>
                       <th className="px-4 py-3">Token</th>
-                      <th className="px-4 py-3">Patient</th>
+                      <th className="px-4 py-3">Patient &amp; Problem Summary</th>
                       <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Est. Consultation</th>
+                      <th className="px-4 py-3">Est. Consultation &amp; Duration</th>
                       <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -272,14 +334,23 @@ export const StaffConsolePage: React.FC = () => {
                       queue.map((q) => (
                         <tr key={q.id} className="hover:bg-slate-50/70">
                           <td className="px-4 py-3 font-bold whitespace-nowrap">#{q.token_number}</td>
-                          <td className="px-4 py-3 font-medium text-slate-900 whitespace-nowrap">
-                            {q.patient_name}
+                          <td className="px-4 py-3">
+                            <p className="font-medium text-slate-900 whitespace-nowrap">{q.patient_name}</p>
+                            {q.confirmed_symptom_text && (
+                              <p className="text-xs text-slate-600 mt-0.5 max-w-xs break-words">
+                                {q.confirmed_symptom_text}
+                              </p>
+                            )}
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">
                             <StatusBadge status={q.status} />
                           </td>
                           <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
-                            {q.estimated_consultation_start_ist || '—'}
+                            <div>{q.estimated_consultation_start_ist || '—'}</div>
+                            <div className="text-xs text-slate-500">
+                              ~{Math.round(q.predicted_duration_min)} min
+                              {q.prediction_source ? ` (${q.prediction_source.replace(/_/g, ' ')})` : ''}
+                            </div>
                           </td>
                           <td className="px-4 py-3 text-right">
                             {['WAITING', 'CHECKED_IN', 'DELAYED'].includes(q.status) && (

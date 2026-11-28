@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from bson import ObjectId
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required
@@ -10,6 +12,7 @@ from app.auth.decorators import role_required
 from app.db import get_db
 from app.notifications.service import create_notification
 from app.queue_engine.engine import ACTIVE_WAITING_STATUSES, get_doctor_queue, recalculate_doctor_queue
+from app.services.training_scheduler import trigger_retrain_if_needed
 from app.socket_events.events import emit_event
 from app.utils.time_utils import effective_opd_now, ensure_utc, ist_today_str, serialize_doc
 
@@ -106,6 +109,16 @@ def start_consultation(doctor_id: str):
             }
         },
     )
+    db.appointments.update_one(
+        {"_id": ObjectId(target["appointment_id"])},
+        {
+            "$set": {
+                "status": "IN_CONSULTATION",
+                "actual_consultation_start_time": now,
+                "updated_at": now,
+            }
+        },
+    )
     db.doctors.update_one(
         {"_id": ObjectId(doctor_id)},
         {
@@ -175,13 +188,17 @@ def complete_consultation(doctor_id: str):
     actual_min = round(max(1.0, (now - started).total_seconds() / 60.0), 2)
     if data.get("actual_duration_min") is not None:
         actual_min = round(max(1.0, float(data["actual_duration_min"])), 2)
+        end_time = started + timedelta(minutes=actual_min)
+    else:
+        end_time = now
 
     db.queue_entries.update_one(
         {"_id": active["_id"]},
         {
             "$set": {
                 "status": "COMPLETED",
-                "consultation_completed_at": now,
+                "consultation_started_at": started,
+                "consultation_completed_at": end_time,
                 "actual_duration_min": actual_min,
                 "queue_position": None,
                 "updated_at": now,
@@ -190,7 +207,15 @@ def complete_consultation(doctor_id: str):
     )
     db.appointments.update_one(
         {"_id": ObjectId(active["appointment_id"])},
-        {"$set": {"status": "COMPLETED", "actual_duration_min": actual_min, "updated_at": now}},
+        {
+            "$set": {
+                "status": "COMPLETED",
+                "actual_consultation_start_time": started,
+                "actual_consultation_end_time": end_time,
+                "actual_duration_min": actual_min,
+                "updated_at": now,
+            }
+        },
     )
     db.consultation_events.insert_one(
         {
@@ -199,11 +224,16 @@ def complete_consultation(doctor_id: str):
             "patient_id": active["patient_id"],
             "appointment_id": active["appointment_id"],
             "event_type": "completed",
+            "actual_consultation_start_time": started,
+            "actual_consultation_end_time": end_time,
             "predicted_duration_min": active["predicted_duration_min"],
             "actual_duration_min": actual_min,
             "timestamp": now,
         }
     )
+
+    # Trigger background adaptive retraining safely if enough new valid completed consultations exist
+    trigger_retrain_if_needed(force=False, sync=False)
 
     remaining_waiting = db.queue_entries.count_documents(
         {

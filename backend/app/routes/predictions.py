@@ -1,4 +1,4 @@
-"""ML inference, wait-time estimation, departure calculation, and model metrics routes."""
+"""ML inference, wait-time estimation, departure calculation, retraining, and metrics routes."""
 
 from __future__ import annotations
 
@@ -8,11 +8,18 @@ from bson import ObjectId
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
+from app.auth.decorators import role_required
 from app.db import get_db
 from app.queue_engine.engine import ACTIVE_WAITING_STATUSES, get_doctor_queue
-from app.services.ml_service import get_model_metrics, get_model_status, run_duration_prediction
+from app.services.ml_service import (
+    get_model_metrics,
+    get_model_status,
+    predict_appointment_duration_smart,
+    run_duration_prediction,
+)
+from app.services.training_scheduler import trigger_retrain_if_needed
 from app.services.travel_service import calculate_departure_recommendation, resolve_travel_estimate
-from app.utils.time_utils import effective_opd_now, ensure_utc, ist_today_str
+from app.utils.time_utils import effective_opd_now, ensure_utc, format_ist_time, ist_today_str
 from ml.predict import ModelUnavailableError
 
 predictions_bp = Blueprint("predictions", __name__, url_prefix="/api/predictions")
@@ -34,11 +41,32 @@ def model_metrics():
         return jsonify({"error": "Model metadata unavailable", "details": str(exc)}), 503
 
 
+@predictions_bp.post("/retrain")
+@role_required("doctor", "admin")
+def retrain_model():
+    data = request.get_json(silent=True) or {}
+    res = trigger_retrain_if_needed(
+        force=bool(data.get("force", True)),
+        sync=bool(data.get("sync", False)),
+    )
+    return jsonify(res), 202 if not res.get("sync") else 200
+
+
 @predictions_bp.post("/consultation-duration")
 @jwt_required(optional=True)
 def predict_duration():
     data = request.get_json(silent=True) or {}
     try:
+        # If symptom/doctor context is provided, run the smart adaptive -> historical -> Hangu hierarchy
+        if data.get("doctor_id") or data.get("confirmed_symptom_text") or data.get("problem_description"):
+            result = predict_appointment_duration_smart(
+                features=data,
+                patient_id=get_jwt_identity(),
+                persist=bool(data.get("persist", False)),
+                allow_fallback=bool(data.get("allow_fallback", True)),
+            )
+            return jsonify(result), 200
+
         result = run_duration_prediction(
             features=data,
             patient_id=get_jwt_identity(),
@@ -59,16 +87,21 @@ def predict_wait_time():
     if not doctor_id:
         return jsonify({"error": "doctor_id is required"}), 400
 
-    try:
-        duration_res = run_duration_prediction(features=data, persist=False)
-    except ModelUnavailableError as exc:
-        return jsonify({"error": "ML model unavailable", "details": str(exc)}), 503
-
     db = get_db()
     doc_oid = ObjectId(doctor_id) if ObjectId.is_valid(doctor_id) else doctor_id
     doctor = db.doctors.find_one({"_id": doc_oid})
-    now = effective_opd_now(doctor)
 
+    enriched_features = {
+        **data,
+        "department_id": data.get("department_id") or (str(doctor["department_id"]) if doctor else ""),
+    }
+    duration_res = predict_appointment_duration_smart(
+        features=enriched_features,
+        persist=False,
+        allow_fallback=True,
+    )
+
+    now = effective_opd_now(doctor)
     queue = get_doctor_queue(doctor_id, data.get("appointment_date") or ist_today_str())
     waiting = [q for q in queue if q["status"] in ACTIVE_WAITING_STATUSES]
 
@@ -91,8 +124,15 @@ def predict_wait_time():
         {
             "doctor_id": doctor_id,
             "projected_queue_position": len(waiting) + 1,
+            "patients_ahead": len(waiting) + (1 if any(q["status"] == "IN_CONSULTATION" for q in queue) else 0),
             "estimated_wait_minutes": wait_minutes,
             "estimated_consultation_start": expected_start.isoformat(),
+            "estimated_consultation_start_ist": format_ist_time(expected_start),
+            "predicted_duration_min": duration_res.get("predicted_duration_min"),
+            "lower_bound_min": duration_res.get("lower_bound_min"),
+            "upper_bound_min": duration_res.get("upper_bound_min"),
+            "prediction_source": duration_res.get("prediction_source"),
+            "prediction_label": duration_res.get("prediction_label"),
             "duration_prediction": duration_res,
         }
     ), 200
