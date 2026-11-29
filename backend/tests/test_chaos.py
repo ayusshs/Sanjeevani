@@ -56,7 +56,7 @@ def test_chaos_lab_role_authorization_and_state_catalog(chaos_client):
     assert data["metrics"]["active_patients"] > 0
 
 
-def test_all_ten_scenarios_isolate_real_records_and_notifications(chaos_client):
+def test_all_ten_scenarios_sync_live_and_reset_restores_real_baseline(chaos_client):
     from app.db import get_base_db
 
     base_db = get_base_db()
@@ -65,6 +65,10 @@ def test_all_ten_scenarios_isolate_real_records_and_notifications(chaos_client):
     real_doc_statuses_before = {str(d["_id"]): d["status"] for d in base_db.doctors.find({})}
 
     a_hdrs = _login(chaos_client, "admin@sanjeevani.demo")
+    p_hdrs = _login(chaos_client, "patient@sanjeevani.demo")
+    before_ananya = chaos_client.get("/api/appointments?mine=1", headers=p_hdrs).get_json()["appointments"][0]
+    before_wait = before_ananya["queue_entry"]["estimated_wait_minutes"]
+
     state = chaos_client.get("/api/chaos/state", headers=a_hdrs).get_json()
     scenario_ids = [s["id"] for s in state["scenarios"]]
 
@@ -98,9 +102,6 @@ def test_all_ten_scenarios_isolate_real_records_and_notifications(chaos_client):
             assert comp["affected_patients_count"] > 0, f"Expected affected_patients > 0 for {sid}"
             assert len(comp["affected_patients"]) == min(comp["affected_patients_count"], len(comp["affected_patients"]))
             assert comp["affected_patients"][0].get("change_summary")
-        for n in comp["generated_notifications"]:
-            assert n["is_simulated"] is True
-            assert n["delivery_mode"] == "simulated_sandbox_delivery"
 
     # Duplicate request_id safely deduplicated
     dup_res = chaos_client.post(
@@ -111,7 +112,14 @@ def test_all_ten_scenarios_isolate_real_records_and_notifications(chaos_client):
     assert dup_res.status_code == 200
     assert dup_res.get_json()["duplicate_ignored"] is True
 
-    # Real operational MongoDB records & real patient notifications remained untouched
+    # Chaos triggers actually propagated live to Patient Dashboard (wait changed & live notifications created)
+    during_ananya = chaos_client.get("/api/appointments?mine=1", headers=p_hdrs).get_json()["appointments"][0]
+    assert during_ananya["queue_entry"]["estimated_wait_minutes"] != before_wait
+    assert base_db.notifications.count_documents({}) > real_notif_count_before
+
+    # Reset cleanly removes surge/chaos mutations & notifications and restores original real appointments + doctor statuses
+    reset_res = chaos_client.post("/api/chaos/reset", headers=a_hdrs)
+    assert reset_res.status_code == 200
     assert base_db.appointments.count_documents({}) == real_appt_count_before
     assert base_db.notifications.count_documents({}) == real_notif_count_before
     real_doc_statuses_after = {str(d["_id"]): d["status"] for d in base_db.doctors.find({})}
@@ -243,3 +251,23 @@ def test_real_mode_has_no_fake_sim_data_and_syncs_tokens_everywhere():
         assert [(q["token_number"], q["patient_name"]) for q in public_q] == [(1, "Patient One"), (2, "Patient Two")]
         assert [q["token_number"] for q in live_slide["queue_timeline"]] == [1, 2]
         assert [(q["token_number"], q["patient_name"]) for q in chaos_state["queue"]] == [(1, "Patient One"), (2, "Patient Two")]
+
+        # Triggering Chaos Lab disruption immediately updates Patient One's dashboard wait time & notifications
+        p1_before = client.get("/api/appointments?mine=1", headers=h1).get_json()["appointments"][0]
+        chaos_res = client.post(
+            "/api/chaos/trigger",
+            json={"scenario_id": "doctor_suddenly_unavailable", "params": {"doctor_id": doc_id, "duration_min": 25}},
+            headers=a_hdrs,
+        )
+        assert chaos_res.status_code == 200
+        p1_after = client.get("/api/appointments?mine=1", headers=h1).get_json()["appointments"][0]
+        p1_notifs = client.get("/api/notifications", headers=h1).get_json()["notifications"]
+        assert p1_after["queue_entry"]["estimated_wait_minutes"] > p1_before["queue_entry"]["estimated_wait_minutes"]
+        assert any("Doctor Temporarily Unavailable" in n["title"] for n in p1_notifs)
+
+        # Reset restores Patient One back cleanly without deleting their booking
+        assert client.post("/api/chaos/reset", headers=a_hdrs).status_code == 200
+        p1_reset = client.get("/api/appointments?mine=1", headers=h1).get_json()["appointments"]
+        assert len(p1_reset) == 1
+        assert p1_reset[0]["queue_entry"]["token_number"] == 1
+        assert p1_reset[0]["queue_entry"]["estimated_wait_minutes"] <= p1_before["queue_entry"]["estimated_wait_minutes"] + 0.5

@@ -179,10 +179,14 @@ def list_appointments():
 
     appts = list(db.appointments.find(query).sort("created_at", -1))
     appt_ids = [str(a["_id"]) for a in appts]
-    queue_map = {
-        q["appointment_id"]: serialize_doc(q)
-        for q in db.queue_entries.find({"appointment_id": {"$in": appt_ids}})
-    }
+    doctors_by_id = {str(d["_id"]): d for d in db.doctors.find({})}
+    from app.queue_engine.engine import apply_live_timing_projection
+
+    projected_entries = apply_live_timing_projection(
+        [serialize_doc(q) for q in db.queue_entries.find({"appointment_id": {"$in": appt_ids}})],
+        doctors_by_id,
+    )
+    queue_map = {q["appointment_id"]: q for q in projected_entries}
 
     enriched = []
     for a in appts:
@@ -210,7 +214,13 @@ def get_appointment(appointment_id: str):
 
     q_entry = db.queue_entries.find_one({"appointment_id": appointment_id})
     out = serialize_doc(appt)
-    out["queue_entry"] = serialize_doc(q_entry) if q_entry else None
+    if q_entry:
+        from app.queue_engine.engine import apply_live_timing_projection
+
+        doctors_by_id = {str(d["_id"]): d for d in db.doctors.find({})}
+        out["queue_entry"] = apply_live_timing_projection([serialize_doc(q_entry)], doctors_by_id)[0]
+    else:
+        out["queue_entry"] = None
     return jsonify({"appointment": out}), 200
 
 

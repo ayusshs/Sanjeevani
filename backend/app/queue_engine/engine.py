@@ -285,6 +285,53 @@ def recalculate_doctor_queue(
     return full_queue
 
 
+def apply_live_timing_projection(
+    entries: list[dict[str, Any]],
+    doctors_by_id: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Project real-time wait minutes, remaining consult time, and departure countdowns against current OPD clock."""
+    if not entries:
+        return entries
+
+    db = get_db()
+    if doctors_by_id is None:
+        doctors_by_id = {str(d["_id"]): d for d in db.doctors.find({})}
+
+    for item in entries:
+        status = item.get("status")
+        doc = doctors_by_id.get(str(item.get("doctor_id") or ""))
+        now = effective_opd_now(doc)
+
+        if status == "IN_CONSULTATION":
+            started_at = ensure_utc(item.get("consultation_started_at"))
+            if started_at:
+                elapsed = max(0.0, (now - started_at).total_seconds() / 60.0)
+                pred_min = float(item.get("predicted_duration_min") or 12.0)
+                item["remaining_duration_min"] = round(max(1.0, pred_min - elapsed), 1)
+            continue
+
+        if status in ACTIVE_WAITING_STATUSES:
+            est_start = ensure_utc(item.get("estimated_consultation_start"))
+            if not est_start:
+                continue
+            item["estimated_wait_minutes"] = round(max(0.0, (est_start - now).total_seconds() / 60.0), 1)
+            if status != "CHECKED_IN":
+                travel_min = float(item.get("travel_duration_min") or 30.0)
+                buffer_min = int(item.get("arrival_buffer_min") or Config.DEFAULT_ARRIVAL_BUFFER_MIN)
+                travel_source = item.get("travel_source") or "patient_provided"
+                dep = calculate_departure_recommendation(
+                    predicted_consultation_start=est_start,
+                    travel_duration_min=travel_min,
+                    arrival_buffer_min=buffer_min,
+                    travel_source=travel_source,
+                    reference_now=now,
+                )
+                item["minutes_until_departure"] = dep["minutes_until_departure"]
+                item["should_leave_now"] = dep["should_leave_now"]
+                item["is_late"] = dep["is_late"]
+    return entries
+
+
 def get_doctor_queue(doctor_id: str | None = None, appointment_date: str | None = None) -> list[dict[str, Any]]:
     """Return sorted queue entries for a doctor (or all doctors) on the given IST date."""
     db = get_db()
@@ -310,4 +357,5 @@ def get_doctor_queue(doctor_id: str | None = None, appointment_date: str | None 
             int(e.get("token_number") or 9999),
         )
     )
-    return serialize_doc(entries)
+    doctors_by_id = {str(d["_id"]): d for d in db.doctors.find({})}
+    return apply_live_timing_projection(serialize_doc(entries), doctors_by_id)

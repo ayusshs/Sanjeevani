@@ -122,6 +122,16 @@ def simulation_db_context(sim_db: Any, outage_active: bool = False) -> Iterator[
         _sim_db_ctx.reset(db_token)
 
 
+@contextmanager
+def outage_context(outage_active: bool = False) -> Iterator[None]:
+    """Temporarily toggle simulated ML/network outage flag on the live clinic DB."""
+    outage_token = _sim_outage_ctx.set(bool(outage_active))
+    try:
+        yield
+    finally:
+        _sim_outage_ctx.reset(outage_token)
+
+
 def is_using_mock_db() -> bool:
     return _using_mock
 

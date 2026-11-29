@@ -248,7 +248,7 @@ export const ChaosLabPanel: React.FC = () => {
         const res = await chaosApi.reset();
         setState(res.state);
         setComparison(null);
-        setBanner({ type: 'ok', text: 'Sandbox reset to baseline.' });
+        setBanner({ type: 'ok', text: 'Clinic queue & Chaos baseline reset cleanly.' });
       }
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
@@ -291,7 +291,7 @@ export const ChaosLabPanel: React.FC = () => {
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                <ShieldCheck className="w-3.5 h-3.5" /> Safe Sandbox
+                <ShieldCheck className="w-3.5 h-3.5" /> Live Sync Active
               </span>
               <span
                 className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase border ${
@@ -738,7 +738,7 @@ export const ChaosLabPanel: React.FC = () => {
                 viewTab === 'queue' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Simulated Queue ({queue.length})
+              Live Queue ({queue.length})
             </button>
             <button
               type="button"

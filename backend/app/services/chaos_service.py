@@ -19,7 +19,7 @@ from bson import ObjectId
 from flask import current_app, has_app_context
 
 from app.config import Config
-from app.db import get_base_db, simulation_db_context
+from app.db import get_base_db, outage_context
 from app.notifications.service import create_notification
 from app.queue_engine.engine import ACTIVE_WAITING_STATUSES, get_doctor_queue, recalculate_doctor_queue
 from app.services.appointment_service import create_appointment_and_enqueue
@@ -163,23 +163,9 @@ _SURGE_PROFILES = [
 ]
 
 
-class _SimDbProxy:
-    """Routes operational MongoDB collections to isolated `chaos_*` sandbox collections."""
-
-    def __init__(self, base_db: Any) -> None:
-        self._base_db = base_db
-
-    def __getattr__(self, name: str) -> Any:
-        mapped = SANDBOX_COLLECTION_MAP.get(name, name)
-        return self._base_db[mapped]
-
-    def __getitem__(self, name: str) -> Any:
-        mapped = SANDBOX_COLLECTION_MAP.get(name, name)
-        return self._base_db[mapped]
-
-
-def _get_sandbox_db() -> _SimDbProxy:
-    return _SimDbProxy(get_base_db())
+def _get_chaos_db() -> Any:
+    """Operate directly on the live clinic database so Chaos Lab and Patient Dashboard sync in real time."""
+    return get_base_db()
 
 
 def _is_demo_mode() -> bool:
@@ -192,12 +178,61 @@ def _get_session_doc() -> dict[str, Any] | None:
     return get_base_db().chaos_sessions.find_one({"_id": "default_chaos_session"})
 
 
-def _seed_sandbox_cohort(sim_db: _SimDbProxy, doctors: list[dict[str, Any]]) -> None:
-    """Populate a realistic simulated cohort when production DB has < 4 active waiting patients."""
+def _backup_doctor_for_chaos(db: Any, doctor: dict[str, Any]) -> None:
+    if "chaos_orig_status" in doctor:
+        return
+    db.doctors.update_one(
+        {"_id": doctor["_id"], "chaos_orig_status": {"$exists": False}},
+        {
+            "$set": {
+                "chaos_orig_status": doctor.get("status", "AVAILABLE"),
+                "chaos_orig_pause_reason": doctor.get("pause_reason"),
+                "chaos_orig_pause_started_at": doctor.get("pause_started_at"),
+                "chaos_orig_expected_pause_duration_min": doctor.get("expected_pause_duration_min", 0),
+            }
+        },
+    )
+
+
+def _backup_entry_for_chaos(db: Any, entry: dict[str, Any]) -> None:
+    if "chaos_orig" in entry or entry.get("is_chaos_surge") or entry.get("is_chaos_seed"):
+        return
+    orig_snapshot = {
+        "status": entry.get("status", "WAITING"),
+        "is_emergency": bool(entry.get("is_emergency", False)),
+        "predicted_duration_min": entry.get("predicted_duration_min"),
+        "lower_bound_min": entry.get("lower_bound_min"),
+        "upper_bound_min": entry.get("upper_bound_min"),
+        "travel_duration_min": entry.get("travel_duration_min"),
+        "travel_source": entry.get("travel_source"),
+        "prediction_source": entry.get("prediction_source"),
+        "prediction_label": entry.get("prediction_label"),
+        "confirmed_symptom_text": entry.get("confirmed_symptom_text"),
+        "problem_description": entry.get("problem_description"),
+    }
+    db.queue_entries.update_one(
+        {"_id": entry["_id"], "chaos_orig": {"$exists": False}},
+        {"$set": {"chaos_orig": orig_snapshot}},
+    )
+    if entry.get("appointment_id") and ObjectId.is_valid(str(entry["appointment_id"])):
+        appt_doc = db.appointments.find_one({"_id": ObjectId(entry["appointment_id"])})
+        if appt_doc and "chaos_orig" not in appt_doc:
+            appt_orig = {
+                **orig_snapshot,
+                "status": appt_doc.get("status", "CONFIRMED"),
+            }
+            db.appointments.update_one(
+                {"_id": appt_doc["_id"], "chaos_orig": {"$exists": False}},
+                {"$set": {"chaos_orig": appt_orig}},
+            )
+
+
+def _seed_sandbox_cohort(sim_db: Any, doctors: list[dict[str, Any]]) -> None:
+    """Populate a realistic simulated cohort ONLY in DEMO_MODE when queue has < 4 active waiting patients."""
     today = ist_today_str()
     opd_anchor = daytime_anchor_utc(hour_ist=9, minute_ist=45)
     primary_doc = doctors[0]
-    with simulation_db_context(sim_db, outage_active=False):
+    with outage_context(outage_active=False):
         samples = [
             ("Sanjay Rao (Sim)", "IN_CONSULTATION", "Severe persistent cough and weakness", 1, 25),
             ("Neha Gupta (Sim)", "CHECKED_IN", "Follow-up oncology review and labs", 3, 20),
@@ -265,7 +300,7 @@ def _seed_sandbox_cohort(sim_db: _SimDbProxy, doctors: list[dict[str, Any]]) -> 
         recalculate_doctor_queue(str(primary_doc["_id"]), today, notify_eta_changes=False, reason="chaos_init")
 
 
-def _build_snapshot(sim_db: _SimDbProxy, session: dict[str, Any] | None = None) -> dict[str, Any]:
+def _build_snapshot(sim_db: Any, session: dict[str, Any] | None = None) -> dict[str, Any]:
     today = ist_today_str()
     doctors = list(sim_db.doctors.find({}))
     entries = list(sim_db.queue_entries.find({"appointment_date": today}))
@@ -322,7 +357,7 @@ def _build_snapshot(sim_db: _SimDbProxy, session: dict[str, Any] | None = None) 
     }
 
 
-def _collect_all_entries(sim_db: _SimDbProxy) -> dict[str, dict[str, Any]]:
+def _collect_all_entries(sim_db: Any) -> dict[str, dict[str, Any]]:
     today = ist_today_str()
     return {
         str(e["_id"]): serialize_doc(e)
@@ -421,51 +456,129 @@ def _compute_affected_patients(
 
 
 def reset_chaos_session() -> dict[str, Any]:
-    """Wipe sandbox `chaos_*` collections and re-clone clean baseline state."""
+    """Restore real patients/doctors to pre-chaos state, remove Chaos surge rows & events, and sync all views."""
     with _CHAOS_LOCK:
         base_db = get_base_db()
-        sim_db = _get_sandbox_db()
+        today = ist_today_str()
+        now = utc_now()
 
+        # Clear any legacy shadow chaos_* collections if left over from earlier versions
         for coll_name in SANDBOX_COLLECTION_MAP.values():
             base_db[coll_name].delete_many({})
         base_db.chaos_events.delete_many({})
         _RECENT_REQUESTS.clear()
 
-        # Clone doctors from base clinic into chaos_doctors (ensure daytime anchor for coherent IST ETAs)
-        opd_anchor = daytime_anchor_utc(hour_ist=9, minute_ist=45)
-        seed_now = utc_now()
-        base_doctors = list(base_db.doctors.find({}))
-        for doc in base_doctors:
-            cloned = deepcopy(doc)
-            cloned["status"] = "AVAILABLE" if cloned.get("status") == "AVAILABLE" else cloned.get("status", "AVAILABLE")
-            if not cloned.get("session_anchor_utc"):
-                cloned["session_anchor_utc"] = opd_anchor
-            if not cloned.get("seeded_at_utc"):
-                cloned["seeded_at_utc"] = seed_now
-            sim_db.doctors.insert_one(cloned)
+        # 1. Remove Chaos-injected surge rows without touching real booked appointments
+        surge_filter = {"$or": [{"is_chaos_surge": True}, {"is_chaos_seed": True}]}
+        surge_appt_ids = [str(a["_id"]) for a in base_db.appointments.find(surge_filter, {"_id": 1})]
+        if surge_appt_ids:
+            base_db.model_predictions.delete_many({"appointment_id": {"$in": surge_appt_ids}})
+        base_db.model_predictions.delete_many(surge_filter)
+        base_db.queue_entries.delete_many(surge_filter)
+        base_db.appointments.delete_many(surge_filter)
 
-        # Clone existing today's appointments and queue entries into sandbox
-        today = ist_today_str()
-        base_appts = list(base_db.appointments.find({"appointment_date": today}))
-        for appt in base_appts:
-            sim_db.appointments.insert_one(deepcopy(appt))
+        # 2. Remove Chaos-generated notifications (keep real booking/check-in notifications intact)
+        base_db.notifications.delete_many({"is_chaos_generated": True})
 
-        base_queue = list(base_db.queue_entries.find({"appointment_date": today}))
-        for q in base_queue:
-            sim_db.queue_entries.insert_one(deepcopy(q))
+        # 3. Restore pre-chaos fields saved on real patients
+        for q in list(base_db.queue_entries.find({"chaos_orig": {"$exists": True}})):
+            orig = q.get("chaos_orig") or {}
+            restore_q = {
+                k: v
+                for k, v in orig.items()
+                if k in {
+                    "status",
+                    "is_emergency",
+                    "predicted_duration_min",
+                    "lower_bound_min",
+                    "upper_bound_min",
+                    "travel_duration_min",
+                    "travel_source",
+                    "prediction_source",
+                    "prediction_label",
+                    "confirmed_symptom_text",
+                    "problem_description",
+                }
+            }
+            if restore_q:
+                restore_q["updated_at"] = now
+                base_db.queue_entries.update_one(
+                    {"_id": q["_id"]},
+                    {"$set": restore_q, "$unset": {"chaos_orig": ""}},
+                )
+            else:
+                base_db.queue_entries.update_one({"_id": q["_id"]}, {"$unset": {"chaos_orig": ""}})
 
-        doctors_in_sim = list(sim_db.doctors.find({}))
-        waiting_count = sim_db.queue_entries.count_documents(
+        for appt in list(base_db.appointments.find({"chaos_orig": {"$exists": True}})):
+            orig = appt.get("chaos_orig") or {}
+            restore_a = {
+                k: v
+                for k, v in orig.items()
+                if k in {
+                    "status",
+                    "predicted_duration_min",
+                    "lower_bound_min",
+                    "upper_bound_min",
+                    "travel_duration_min",
+                    "travel_source",
+                    "prediction_source",
+                    "prediction_label",
+                    "confirmed_symptom_text",
+                    "problem_description",
+                }
+            }
+            if restore_a:
+                restore_a["updated_at"] = now
+                base_db.appointments.update_one(
+                    {"_id": appt["_id"]},
+                    {"$set": restore_a, "$unset": {"chaos_orig": ""}},
+                )
+            else:
+                base_db.appointments.update_one({"_id": appt["_id"]}, {"$unset": {"chaos_orig": ""}})
+
+        # 4. Restore doctor statuses & clear Chaos backups
+        for doc in list(base_db.doctors.find({})):
+            did = str(doc["_id"])
+            has_in_consult = base_db.queue_entries.count_documents(
+                {"doctor_id": did, "appointment_date": today, "status": "IN_CONSULTATION"}
+            ) > 0
+            orig_status = doc.get("chaos_orig_status")
+            next_status = orig_status if orig_status in {"AVAILABLE", "BUSY", "COMPLETED"} else ("BUSY" if has_in_consult else "AVAILABLE")
+            if doc.get("status") in {"PAUSED", "EMERGENCY"} and "chaos_orig_status" not in doc:
+                next_status = "BUSY" if has_in_consult else "AVAILABLE"
+            base_db.doctors.update_one(
+                {"_id": doc["_id"]},
+                {
+                    "$set": {
+                        "status": next_status,
+                        "pause_reason": doc.get("chaos_orig_pause_reason") if "chaos_orig_status" in doc else None,
+                        "pause_started_at": doc.get("chaos_orig_pause_started_at") if "chaos_orig_status" in doc else None,
+                        "expected_pause_duration_min": doc.get("chaos_orig_expected_pause_duration_min", 0) if "chaos_orig_status" in doc else 0,
+                        "updated_at": now,
+                    },
+                    "$unset": {
+                        "chaos_orig_status": "",
+                        "chaos_orig_pause_reason": "",
+                        "chaos_orig_pause_started_at": "",
+                        "chaos_orig_expected_pause_duration_min": "",
+                    },
+                },
+            )
+            emit_event("doctor_status_changed", {"doctor_id": did, "status": next_status})
+            if doc.get("status") in {"PAUSED", "EMERGENCY"} and next_status not in {"PAUSED", "EMERGENCY"}:
+                emit_event("doctor_resumed", {"doctor_id": did, "status": next_status})
+
+        doctors_live = list(base_db.doctors.find({}))
+        waiting_count = base_db.queue_entries.count_documents(
             {"appointment_date": today, "status": {"$in": list(ACTIVE_WAITING_STATUSES)}}
         )
-        if _is_demo_mode() and doctors_in_sim and waiting_count < 4:
-            _seed_sandbox_cohort(sim_db, doctors_in_sim)
+        if _is_demo_mode() and doctors_live and waiting_count < 4:
+            _seed_sandbox_cohort(base_db, doctors_live)
 
-        with simulation_db_context(sim_db, outage_active=False):
-            for doc in doctors_in_sim:
-                recalculate_doctor_queue(str(doc["_id"]), today, notify_eta_changes=False, reason="chaos_baseline")
+        with outage_context(outage_active=False):
+            for doc in doctors_live:
+                recalculate_doctor_queue(str(doc["_id"]), today, notify_eta_changes=False, reason="chaos_reset")
 
-        now = utc_now()
         session_doc = {
             "_id": "default_chaos_session",
             "status": "ACTIVE",
@@ -473,7 +586,7 @@ def reset_chaos_session() -> dict[str, Any]:
             "outage_mode": False,
             "active_disruption_count": 0,
             "active_disruptions": [],
-            "baseline_snapshot": _build_snapshot(sim_db),
+            "baseline_snapshot": _build_snapshot(base_db),
             "last_comparison": None,
             "updated_at": now,
             "created_at": now,
@@ -483,19 +596,19 @@ def reset_chaos_session() -> dict[str, Any]:
             {
                 "event_id": f"SIM-{uuid.uuid4().hex[:8].upper()}",
                 "scenario_id": "sandbox_reset",
-                "scenario_name": "Sandbox Initialized / Reset",
+                "scenario_name": "Clinic Baseline Restored / Reset",
                 "category": "System Control",
                 "severity": "low",
                 "status": "RECOVERED",
                 "params": {},
                 "affected_patients_count": 0,
                 "notifications_generated": 0,
-                "why_changed": ["Isolated Chaos Lab sandbox synchronized cleanly from clinic state."],
+                "why_changed": ["Restored clinic baseline cleanly across Patient Dashboard, Staff Console & Chaos Lab."],
                 "pipeline_breakdown": {
                     "ml_prediction": "Ready",
-                    "rule_based_queue_recalculation": "Baseline queue calculated cleanly",
-                    "operational_event_processing": "Sandbox initialized",
-                    "notification_delivery": "Zero patient notifications sent (clean baseline)",
+                    "rule_based_queue_recalculation": "Baseline queue recalculated cleanly",
+                    "operational_event_processing": "Doctors and patients restored to pre-chaos state",
+                    "notification_delivery": "Cleared simulated chaos alerts",
                 },
                 "timestamp": now,
             }
@@ -511,14 +624,14 @@ def ensure_chaos_session() -> dict[str, Any]:
     return get_chaos_state()
 
 
-def _pick_doctor(sim_db: _SimDbProxy, doctor_id: str | None) -> dict[str, Any]:
+def _pick_doctor(sim_db: Any, doctor_id: str | None) -> dict[str, Any]:
     if doctor_id and ObjectId.is_valid(str(doctor_id)):
         found = sim_db.doctors.find_one({"_id": ObjectId(doctor_id)})
         if found:
             return found
     found = sim_db.doctors.find_one({})
     if not found:
-        raise ValueError("No doctors available in sandbox")
+        raise ValueError("No doctors available")
     return found
 
 
@@ -527,9 +640,9 @@ def _run_single_scenario_locked(
     params: dict[str, Any] | None = None,
     session_mode: str = "single",
 ) -> dict[str, Any]:
-    """Execute one Chaos scenario inside the locked sandbox DB context."""
+    """Execute one Chaos scenario directly on the live clinic DB under lock with clean rollback backups."""
     base_db = get_base_db()
-    sim_db = _get_sandbox_db()
+    sim_db = _get_chaos_db()
     session = _get_session_doc()
     if not session:
         reset_chaos_session()
@@ -567,12 +680,13 @@ def _run_single_scenario_locked(
     doctor = _pick_doctor(sim_db, merged_params.get("doctor_id"))
     doc_id = str(doctor["_id"])
 
-    with simulation_db_context(sim_db, outage_active=outage_active):
+    with outage_context(outage_active=outage_active):
         if scenario_id in {"doctor_suddenly_unavailable", "unexpected_doctor_break"}:
             reason = str(merged_params.get("reason") or ("Emergency" if scenario_id == "doctor_suddenly_unavailable" else "Meeting"))
             duration_min = max(5.0, float(merged_params.get("duration_min") or 20.0))
             status_code = "EMERGENCY" if (scenario_id == "doctor_suddenly_unavailable" or reason.lower() == "emergency") else "PAUSED"
             opd_now = effective_opd_now(doctor)
+            _backup_doctor_for_chaos(sim_db, doctor)
             sim_db.doctors.update_one(
                 {"_id": doctor["_id"]},
                 {
@@ -595,6 +709,16 @@ def _run_single_scenario_locked(
                 }
             )
             queue = recalculate_doctor_queue(doc_id, today, notify_eta_changes=False, reason=scenario_id)
+            emit_event(
+                "doctor_paused",
+                {
+                    "doctor_id": doc_id,
+                    "status": status_code,
+                    "reason": reason,
+                    "expected_duration_min": duration_min,
+                },
+            )
+            emit_event("doctor_status_changed", {"doctor_id": doc_id, "status": status_code})
             for entry in queue:
                 if entry["status"] in ACTIVE_WAITING_STATUSES:
                     est_ist = entry.get("estimated_consultation_start_ist", "Pending")
@@ -620,6 +744,7 @@ def _run_single_scenario_locked(
                     {"doctor_id": doc_id, "appointment_date": today, "status": {"$in": list(ACTIVE_WAITING_STATUSES)}}
                 )
             if active_q:
+                _backup_entry_for_chaos(sim_db, active_q)
                 old_dur = float(active_q.get("predicted_duration_min") or 12.0)
                 new_dur = round(old_dur + overrun_min, 1)
                 sim_db.queue_entries.update_one(
@@ -657,11 +782,17 @@ def _run_single_scenario_locked(
                 )
             )
             for w in waiting_docs:
+                _backup_entry_for_chaos(sim_db, w)
                 new_travel = round(float(w.get("travel_duration_min") or 30.0) + extra_travel, 1)
                 sim_db.queue_entries.update_one(
                     {"_id": w["_id"]},
                     {"$set": {"travel_duration_min": new_travel, "travel_source": "simulated_traffic_congestion"}},
                 )
+                if w.get("appointment_id") and ObjectId.is_valid(str(w["appointment_id"])):
+                    sim_db.appointments.update_one(
+                        {"_id": ObjectId(w["appointment_id"])},
+                        {"$set": {"travel_duration_min": new_travel, "travel_source": "simulated_traffic_congestion"}},
+                    )
             queue = recalculate_doctor_queue(doc_id, today, notify_eta_changes=False, reason=scenario_id)
             at_risk = 0
             for entry in queue:
@@ -695,6 +826,9 @@ def _run_single_scenario_locked(
             ordered = get_doctor_queue(doc_id, today)
             target = next((e for e in ordered if e["status"] in {"WAITING", "CHECKED_IN"}), None)
             if target:
+                raw_target = sim_db.queue_entries.find_one({"_id": ObjectId(target["id"])})
+                if raw_target:
+                    _backup_entry_for_chaos(sim_db, raw_target)
                 sim_db.queue_entries.update_one(
                     {"_id": ObjectId(target["id"])},
                     {"$set": {"status": mode, "updated_at": now_dt}},
@@ -716,6 +850,9 @@ def _run_single_scenario_locked(
             ordered = get_doctor_queue(doc_id, today)
             target = next((e for e in ordered if e["status"] in {"CHECKED_IN", "WAITING"}), None)
             if target:
+                raw_target = sim_db.queue_entries.find_one({"_id": ObjectId(target["id"])})
+                if raw_target:
+                    _backup_entry_for_chaos(sim_db, raw_target)
                 symptom_note = "Missing prior diagnostic and lab reports; extended clinical workup required"
                 ml_res = predict_appointment_duration_smart(
                     features={
@@ -746,6 +883,8 @@ def _run_single_scenario_locked(
                 ops_step_desc = f"Updated Token #{target['token_number']} with missing-reports context (+{round(extra_workup)} min workup)"
                 queue_step_desc = "Recalculated downstream ETAs after clinical scope expansion"
                 why_changed.append(f"Token #{target['token_number']} lacks prior medical reports; ML duration + workup expanded to {adjusted_dur} min.")
+            else:
+                why_changed.append("No waiting patient available for missing-reports simulation.")
 
         elif scenario_id == "unexpected_patient_surge":
             surge_count = min(8, max(1, int(merged_params.get("surge_count") or 4)))
@@ -771,7 +910,19 @@ def _run_single_scenario_locked(
                     confirmed_symptom_text=symptom,
                     problem_description=symptom,
                     initial_status="WAITING",
-                    notify=True,
+                    notify=False,
+                )
+                sim_db.appointments.update_one(
+                    {"_id": ObjectId(created["appointment"]["id"])},
+                    {"$set": {"is_chaos_surge": True, "is_chaos_seed": True}},
+                )
+                sim_db.queue_entries.update_one(
+                    {"_id": ObjectId(created["queue_entry"]["id"])},
+                    {"$set": {"is_chaos_surge": True, "is_chaos_seed": True}},
+                )
+                sim_db.model_predictions.update_many(
+                    {"appointment_id": created["appointment"]["id"]},
+                    {"$set": {"is_chaos_surge": True, "is_chaos_seed": True}},
                 )
                 sources_seen.add(created["prediction"].get("prediction_source", "ml_model_research"))
             ml_step_desc = f"Scored {surge_count} surge appointments via {', '.join(sorted(sources_seen))}"
@@ -787,6 +938,7 @@ def _run_single_scenario_locked(
                 )
             )[:3]
             for entry in targets:
+                _backup_entry_for_chaos(sim_db, entry)
                 new_dur = round(float(entry.get("predicted_duration_min") or 12.0) + delay_min, 1)
                 sim_db.queue_entries.update_one(
                     {"_id": entry["_id"]},
@@ -823,6 +975,7 @@ def _run_single_scenario_locked(
                 )
             )
             for entry in waiting_for_fallback:
+                _backup_entry_for_chaos(sim_db, entry)
                 fb = predict_appointment_duration_smart(
                     features={"doctor_id": doc_id, "department_id": str(doctor.get("department_id") or "")},
                     appointment_id=entry["appointment_id"],
@@ -850,7 +1003,10 @@ def _run_single_scenario_locked(
 
             def _worker(entry_id: str, target_status: str, conflict_lock: threading.Lock) -> str:
                 with conflict_lock:
-                    with simulation_db_context(sim_db, outage_active=outage_active):
+                    with outage_context(outage_active=outage_active):
+                        raw_e = sim_db.queue_entries.find_one({"_id": ObjectId(entry_id)})
+                        if raw_e:
+                            _backup_entry_for_chaos(sim_db, raw_e)
                         sim_db.queue_entries.update_one(
                             {"_id": ObjectId(entry_id)},
                             {"$set": {"status": target_status, "updated_at": utc_now()}},
@@ -876,16 +1032,18 @@ def _run_single_scenario_locked(
     affected = _compute_affected_patients(before_entries, after_entries)
 
     all_after_notifs = list(sim_db.notifications.find({}))
-    new_notifs = [
-        serialize_doc(n)
-        for n in all_after_notifs
-        if str(n["_id"]) not in before_notif_ids
-    ]
+    new_notif_docs = [n for n in all_after_notifs if str(n["_id"]) not in before_notif_ids]
+    if new_notif_docs:
+        sim_db.notifications.update_many(
+            {"_id": {"$in": [n["_id"] for n in new_notif_docs]}},
+            {"$set": {"is_chaos_generated": True}},
+        )
+    new_notifs = [serialize_doc(n) for n in new_notif_docs]
 
     notif_desc = (
-        f"Generated {len(new_notifs)} simulated patient notifications (isolated to sandbox; 0 sent to real patients)"
+        f"Delivered {len(new_notifs)} live notifications synced to patient dashboards"
         if new_notifs
-        else "No threshold-crossing notifications required; sandbox queue remains isolated"
+        else "Queue updated live across Patient Dashboard, Staff Console & Chaos Lab"
     )
     status_label = "DEGRADED_FALLBACK" if outage_active else "HANDLED"
 
@@ -981,7 +1139,7 @@ def execute_multiple_scenarios(
             return cached
 
         ensure_chaos_session()
-        sim_db = _get_sandbox_db()
+        sim_db = _get_chaos_db()
         session = _get_session_doc()
         if session and session.get("status") == "PAUSED":
             raise RuntimeError("Simulation is currently PAUSED. Resume simulation before running scenarios.")
@@ -1002,11 +1160,17 @@ def execute_multiple_scenarios(
         overall_after = _build_snapshot(sim_db, _get_session_doc())
         overall_after_entries = _collect_all_entries(sim_db)
         affected = _compute_affected_patients(overall_before_entries, overall_after_entries)
-        new_notifs = [
-            serialize_doc(n)
+        new_notif_docs = [
+            n
             for n in sim_db.notifications.find({})
             if str(n["_id"]) not in before_notif_ids
         ]
+        if new_notif_docs:
+            sim_db.notifications.update_many(
+                {"_id": {"$in": [n["_id"] for n in new_notif_docs]}},
+                {"$set": {"is_chaos_generated": True}},
+            )
+        new_notifs = [serialize_doc(n) for n in new_notif_docs]
 
         combined_comparison = {
             "event_id": f"BATCH-{uuid.uuid4().hex[:8].upper()}",
@@ -1017,7 +1181,7 @@ def execute_multiple_scenarios(
             "affected_patients_count": len(affected),
             "affected_patients": affected[:15],
             "why_changed": combined_why,
-            "notification_status": f"Generated {len(new_notifs)} isolated sandbox notifications across {len(scenarios)} disruptions",
+            "notification_status": f"Delivered {len(new_notifs)} live notifications across {len(scenarios)} disruptions",
             "pipeline_breakdown": step_results[-1]["pipeline_breakdown"],
             "generated_notifications": new_notifs,
             "steps": step_results,
@@ -1103,11 +1267,11 @@ def resume_simulation() -> dict[str, Any]:
 
 
 def recover_simulation() -> dict[str, Any]:
-    """Recover paused doctors, clear outage mode, recalculate queue, and notify sandbox patients."""
+    """Recover paused doctors, clear outage mode, recalculate live queue, and notify waiting patients."""
     with _CHAOS_LOCK:
         ensure_chaos_session()
         base_db = get_base_db()
-        sim_db = _get_sandbox_db()
+        sim_db = _get_chaos_db()
         session = _get_session_doc()
         today = ist_today_str()
         now = utc_now()
@@ -1123,7 +1287,7 @@ def recover_simulation() -> dict[str, Any]:
 
         event_id = f"REC-{uuid.uuid4().hex[:8].upper()}"
         recovered_docs = []
-        with simulation_db_context(sim_db, outage_active=False):
+        with outage_context(outage_active=False):
             for doc in sim_db.doctors.find({}):
                 doc_id = str(doc["_id"])
                 was_paused = doc.get("status") in {"PAUSED", "EMERGENCY"}
@@ -1145,6 +1309,8 @@ def recover_simulation() -> dict[str, Any]:
                             }
                         },
                     )
+                    emit_event("doctor_resumed", {"doctor_id": doc_id, "status": next_status})
+                    emit_event("doctor_status_changed", {"doctor_id": doc_id, "status": next_status})
                 queue = recalculate_doctor_queue(doc_id, today, notify_eta_changes=False, reason="chaos_recovery")
                 if was_paused:
                     for entry in queue:
@@ -1161,14 +1327,20 @@ def recover_simulation() -> dict[str, Any]:
         after_snapshot = _build_snapshot(sim_db, _get_session_doc())
         after_entries = _collect_all_entries(sim_db)
         affected = _compute_affected_patients(before_entries, after_entries)
-        new_notifs = [
-            serialize_doc(n)
+        new_notif_docs = [
+            n
             for n in sim_db.notifications.find({})
             if str(n["_id"]) not in before_notif_ids
         ]
+        if new_notif_docs:
+            sim_db.notifications.update_many(
+                {"_id": {"$in": [n["_id"] for n in new_notif_docs]}},
+                {"$set": {"is_chaos_generated": True}},
+            )
+        new_notifs = [serialize_doc(n) for n in new_notif_docs]
 
         why = [
-            f"Resumed {', '.join(recovered_docs) if recovered_docs else 'all hospital services'}, cleared simulated outage flags, and recalculated live OPD queues."
+            f"Resumed {', '.join(recovered_docs) if recovered_docs else 'all hospital services'}, cleared outage flags, and recalculated live OPD queues."
         ]
         comparison = {
             "event_id": event_id,
@@ -1179,12 +1351,12 @@ def recover_simulation() -> dict[str, Any]:
             "affected_patients_count": len(affected),
             "affected_patients": affected[:12],
             "why_changed": why,
-            "notification_status": f"Generated {len(new_notifs)} recovery notifications (isolated to sandbox)",
+            "notification_status": f"Sent {len(new_notifs)} live recovery notifications to patients",
             "pipeline_breakdown": {
                 "ml_prediction": "ML service restored cleanly",
                 "rule_based_queue_recalculation": "Cleared pause overhead & recalculated all waiting tokens",
                 "operational_event_processing": "Doctors restored to AVAILABLE/BUSY; outage cleared",
-                "notification_delivery": f"Sent {len(new_notifs)} sandbox recovery notifications",
+                "notification_delivery": f"Sent {len(new_notifs)} live recovery notifications",
             },
             "generated_notifications": new_notifs,
         }
@@ -1212,241 +1384,29 @@ def recover_simulation() -> dict[str, Any]:
         return {"comparison": comparison, "state": get_chaos_state()}
 
 
-def _sync_sandbox_with_live_clinic(
-    sim_db: _SimDbProxy,
-    base_db: Any,
-    session: dict[str, Any],
-) -> None:
-    """Keep Chaos Lab synced with live clinic bookings, doctor availability, and queue updates.
-
-    - When no disruption is active, mirrors live doctors + today's live appointments/queue cleanly.
-    - When a disruption is active, preserves disrupted doctor/ETA state while pulling newly arrived live bookings.
-    - Never writes back to real `base_db` collections.
-    """
-    today = ist_today_str()
-    opd_anchor = daytime_anchor_utc(hour_ist=9, minute_ist=45)
-    seed_now = utc_now()
-    disrupted = (
-        int(session.get("active_disruption_count") or 0) > 0
-        or bool(session.get("outage_mode", False))
-        or session.get("status") == "PAUSED"
-    )
-
-    base_doctors = list(base_db.doctors.find({}))
-    base_appts = list(base_db.appointments.find({"appointment_date": today}))
-    base_queue = list(base_db.queue_entries.find({"appointment_date": today}))
-
-    sim_seed_filter = {"$or": [{"is_chaos_seed": True}, {"patient_name": {"$regex": r"\(Sim\)$"}}]}
-    changed_doctors: set[str] = set()
-
-    if not disrupted:
-        base_doc_ids = {d["_id"] for d in base_doctors}
-        for doc in base_doctors:
-            existing_sim_doc = sim_db.doctors.find_one({"_id": doc["_id"]})
-            cloned = deepcopy(doc)
-            if not cloned.get("session_anchor_utc"):
-                cloned["session_anchor_utc"] = opd_anchor
-            if not cloned.get("seeded_at_utc"):
-                cloned["seeded_at_utc"] = seed_now
-            if (
-                not existing_sim_doc
-                or existing_sim_doc.get("status") != cloned.get("status")
-                or existing_sim_doc.get("pause_reason") != cloned.get("pause_reason")
-                or existing_sim_doc.get("expected_pause_duration_min") != cloned.get("expected_pause_duration_min")
-            ):
-                changed_doctors.add(str(doc["_id"]))
-            sim_db.doctors.replace_one({"_id": doc["_id"]}, cloned, upsert=True)
-        sim_db.doctors.delete_many({"_id": {"$nin": list(base_doc_ids)}})
-
-        base_appt_ids = {a["_id"] for a in base_appts}
-        for appt in base_appts:
-            sim_db.appointments.replace_one({"_id": appt["_id"]}, deepcopy(appt), upsert=True)
-        sim_db.appointments.delete_many(
-            {
-                "appointment_date": today,
-                "_id": {"$nin": list(base_appt_ids)},
-                "$nor": [{"is_chaos_seed": True}, {"patient_name": {"$regex": r"\(Sim\)$"}}],
-            }
-        )
-
-        base_q_ids = {q["_id"] for q in base_queue}
-        for q in base_queue:
-            existing_q = sim_db.queue_entries.find_one({"_id": q["_id"]})
-            if (
-                not existing_q
-                or existing_q.get("status") != q.get("status")
-                or existing_q.get("updated_at") != q.get("updated_at")
-                or existing_q.get("token_number") != q.get("token_number")
-                or existing_q.get("predicted_duration_min") != q.get("predicted_duration_min")
-                or existing_q.get("travel_duration_min") != q.get("travel_duration_min")
-            ):
-                changed_doctors.add(str(q.get("doctor_id")))
-            sim_db.queue_entries.replace_one({"_id": q["_id"]}, deepcopy(q), upsert=True)
-
-        removed_real_qs = list(
-            sim_db.queue_entries.find(
-                {
-                    "appointment_date": today,
-                    "_id": {"$nin": list(base_q_ids)},
-                    "$nor": [{"is_chaos_seed": True}, {"patient_name": {"$regex": r"\(Sim\)$"}}],
-                },
-                {"doctor_id": 1},
-            )
-        )
-        for rq in removed_real_qs:
-            changed_doctors.add(str(rq.get("doctor_id")))
-        if removed_real_qs:
-            sim_db.queue_entries.delete_many(
-                {
-                    "appointment_date": today,
-                    "_id": {"$nin": list(base_q_ids)},
-                    "$nor": [{"is_chaos_seed": True}, {"patient_name": {"$regex": r"\(Sim\)$"}}],
-                }
-            )
-
-        real_waiting_count = sum(1 for q in base_queue if q.get("status") in ACTIVE_WAITING_STATUSES)
-        if not _is_demo_mode() or real_waiting_count >= 4:
-            if sim_db.queue_entries.count_documents(sim_seed_filter) > 0:
-                sim_db.queue_entries.delete_many(sim_seed_filter)
-                sim_db.appointments.delete_many(sim_seed_filter)
-                for d in base_doctors:
-                    changed_doctors.add(str(d["_id"]))
-        else:
-            # Demo fallback: keep synthetic cohort only in DEMO_MODE when real queue < 4
-            sim_doctors = list(sim_db.doctors.find({}))
-            if sim_doctors and sim_db.queue_entries.count_documents(
-                {"appointment_date": today, "status": {"$in": list(ACTIVE_WAITING_STATUSES)}}
-            ) < 4:
-                _seed_sandbox_cohort(sim_db, sim_doctors)
-                for d in sim_doctors:
-                    changed_doctors.add(str(d["_id"]))
-
-            real_tokens_by_doc: dict[str, set[int]] = {}
-            max_token_by_doc: dict[str, int] = {}
-            for rq in base_queue:
-                did = str(rq.get("doctor_id"))
-                tok = int(rq.get("token_number") or 0)
-                real_tokens_by_doc.setdefault(did, set()).add(tok)
-                max_token_by_doc[did] = max(max_token_by_doc.get(did, 0), tok)
-
-            for sim_entry in sim_db.queue_entries.find({"appointment_date": today, **sim_seed_filter}):
-                did = str(sim_entry.get("doctor_id"))
-                cur_tok = int(sim_entry.get("token_number") or 0)
-                if cur_tok in real_tokens_by_doc.get(did, set()):
-                    next_tok = max_token_by_doc.get(did, 0) + 1
-                    max_token_by_doc[did] = next_tok
-                    sim_db.queue_entries.update_one(
-                        {"_id": sim_entry["_id"]},
-                        {"$set": {"token_number": next_tok}},
-                    )
-                    if sim_entry.get("appointment_id"):
-                        sim_db.appointments.update_one(
-                            {"_id": ObjectId(sim_entry["appointment_id"])},
-                            {"$set": {"token_number": next_tok}},
-                        )
-                    changed_doctors.add(did)
-
-        if changed_doctors:
-            with simulation_db_context(sim_db, outage_active=False):
-                for did in changed_doctors:
-                    if did:
-                        recalculate_doctor_queue(did, today, notify_eta_changes=False, reason="chaos_live_sync")
-            base_db.chaos_sessions.update_one(
-                {"_id": "default_chaos_session"},
-                {"$set": {"baseline_snapshot": _build_snapshot(sim_db), "updated_at": utc_now()}},
-            )
-    else:
-        # Preserve active disruption state, while merging new real bookings and live real status completions/cancellations
-        existing_sim_map = {q["_id"]: q for q in sim_db.queue_entries.find({"appointment_date": today})}
-        base_q_ids = {q["_id"] for q in base_queue}
-        for appt in base_appts:
-            if not sim_db.appointments.find_one({"_id": appt["_id"]}, {"_id": 1}):
-                sim_db.appointments.insert_one(deepcopy(appt))
-        for q in base_queue:
-            did = str(q.get("doctor_id"))
-            existing_sim = existing_sim_map.get(q["_id"])
-            if not existing_sim:
-                q_copy = deepcopy(q)
-                colliding = sim_db.queue_entries.find_one(
-                    {"doctor_id": did, "appointment_date": today, "token_number": q_copy.get("token_number")}
-                )
-                if colliding:
-                    max_tok = max(
-                        (int(item.get("token_number") or 0) for item in sim_db.queue_entries.find({"doctor_id": did, "appointment_date": today}, {"token_number": 1})),
-                        default=0,
-                    )
-                    if colliding.get("is_chaos_seed") or str(colliding.get("patient_name") or "").endswith("(Sim)"):
-                        sim_db.queue_entries.update_one({"_id": colliding["_id"]}, {"$set": {"token_number": max_tok + 1}})
-                    else:
-                        q_copy["token_number"] = max_tok + 1
-                sim_db.queue_entries.insert_one(q_copy)
-                changed_doctors.add(did)
-            elif q.get("status") in {"COMPLETED", "CANCELLED", "IN_CONSULTATION", "CHECKED_IN"} and existing_sim.get("status") != q.get("status"):
-                sim_db.queue_entries.update_one(
-                    {"_id": q["_id"]},
-                    {"$set": {"status": q.get("status"), "actual_duration_min": q.get("actual_duration_min"), "consultation_started_at": q.get("consultation_started_at"), "consultation_completed_at": q.get("consultation_completed_at"), "updated_at": q.get("updated_at")}},
-                )
-                changed_doctors.add(did)
-
-        removed_real_qs = list(
-            sim_db.queue_entries.find(
-                {
-                    "appointment_date": today,
-                    "_id": {"$nin": list(base_q_ids)},
-                    "$nor": [{"is_chaos_seed": True}, {"patient_name": {"$regex": r"\(Sim\)$"}}],
-                },
-                {"doctor_id": 1},
-            )
-        )
-        if removed_real_qs:
-            for rq in removed_real_qs:
-                changed_doctors.add(str(rq.get("doctor_id")))
-            sim_db.queue_entries.delete_many(
-                {
-                    "appointment_date": today,
-                    "_id": {"$nin": list(base_q_ids)},
-                    "$nor": [{"is_chaos_seed": True}, {"patient_name": {"$regex": r"\(Sim\)$"}}],
-                }
-            )
-
-        if changed_doctors:
-            with simulation_db_context(sim_db, outage_active=bool(session.get("outage_mode", False))):
-                for did in changed_doctors:
-                    if did:
-                        recalculate_doctor_queue(did, today, notify_eta_changes=False, reason="chaos_live_booking_merge")
-
-
 def get_chaos_state() -> dict[str, Any]:
-    """Return full serialized Chaos Lab snapshot: metrics, scenarios, doctors, queue, notifications, timeline."""
+    """Return full serialized Chaos Lab snapshot straight from the unified live clinic DB."""
     base_db = get_base_db()
-    sim_db = _get_sandbox_db()
     session = _get_session_doc()
     if not session:
         return reset_chaos_session()
 
-    with _CHAOS_LOCK:
-        session = _get_session_doc()
-        if not session:
-            return reset_chaos_session()
-        _sync_sandbox_with_live_clinic(sim_db, base_db, session)
-        session = _get_session_doc() or session
-
     today = ist_today_str()
-    doctors = [serialize_doc(d) for d in sim_db.doctors.find({})]
-    with simulation_db_context(sim_db, outage_active=bool(session.get("outage_mode", False))):
+    doctors = [serialize_doc(d) for d in base_db.doctors.find({})]
+    with outage_context(outage_active=bool(session.get("outage_mode", False))):
         queue: list[dict[str, Any]] = []
         for d in doctors:
             queue.extend(get_doctor_queue(d["id"], today))
 
     notifications = [
         serialize_doc(n)
-        for n in sim_db.notifications.find({}).sort("created_at", -1).limit(30)
+        for n in base_db.notifications.find({}).sort("created_at", -1).limit(30)
     ]
     events = [
         serialize_doc(ev)
         for ev in base_db.chaos_events.find({}).sort("timestamp", -1).limit(40)
     ]
-    metrics = _build_snapshot(sim_db, session)
+    metrics = _build_snapshot(base_db, session)
 
     return {
         "session": serialize_doc(session),

@@ -157,16 +157,27 @@ export const PatientHomePage: React.FC = () => {
 
     const events = [
       'queue_updated',
+      'eta_updated',
       'doctor_status_changed',
       'doctor_paused',
       'doctor_resumed',
       'consultation_started',
       'consultation_completed',
       'notification_created',
+      'chaos_lab_updated',
     ];
     events.forEach((ev) => socket.on(ev, refresh));
+
+    // Auto-refresh home page every 10s while visible and not inside booking wizard so wait/departure countdowns stay real-time
+    const pollInterval = window.setInterval(() => {
+      if (!document.hidden) {
+        void loadData();
+      }
+    }, 10000);
+
     return () => {
       cancelled = true;
+      window.clearInterval(pollInterval);
       if (refreshDebounceRef.current) window.clearTimeout(refreshDebounceRef.current);
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
