@@ -16,6 +16,7 @@ from app.routes.appointments import appointments_bp
 from app.routes.chaos import chaos_bp
 from app.routes.demo import demo_bp
 from app.routes.doctors import doctors_bp
+from app.routes.live_slide import live_slide_bp
 from app.routes.notifications import notifications_bp
 from app.routes.predictions import predictions_bp
 from app.routes.queue import queue_bp
@@ -49,6 +50,7 @@ def create_app(
     app.register_blueprint(analytics_bp)
     app.register_blueprint(demo_bp)
     app.register_blueprint(chaos_bp)
+    app.register_blueprint(live_slide_bp)
 
     # Serve built Vite SPA when SERVE_FRONTEND=true (or in production when frontend/dist exists)
     dist_dir = Path(config_class.FRONTEND_DIST_DIR)

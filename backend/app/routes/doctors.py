@@ -281,7 +281,11 @@ def pause_doctor(doctor_id: str):
 
     data = request.get_json(silent=True) or {}
     reason_category = str(data.get("reason") or "Meeting").strip()
-    expected_duration_min = max(5.0, float(data.get("expected_duration_min") or 20.0))
+    try:
+        raw_duration = data.get("expected_duration_min")
+        expected_duration_min = max(5.0, float(20.0 if raw_duration is None else raw_duration))
+    except (TypeError, ValueError):
+        return jsonify({"error": "expected_duration_min must be a valid number"}), 400
     status_code = "EMERGENCY" if reason_category.lower() == "emergency" else "PAUSED"
     notes = str(data.get("notes") or "").strip()
 

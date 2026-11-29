@@ -34,6 +34,12 @@ def handle_join_doctor(data: dict[str, Any] | None):
         join_room(f"doctor:{data['doctor_id']}")
 
 
+@socketio.on("leave_doctor")
+def handle_leave_doctor(data: dict[str, Any] | None):
+    if data and data.get("doctor_id"):
+        leave_room(f"doctor:{data['doctor_id']}")
+
+
 def emit_event(event_name: str, payload: dict[str, Any], room: str | None = None) -> None:
     """Safely emit a Socket.IO event globally or to a specific room.
 

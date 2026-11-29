@@ -195,3 +195,42 @@ def test_adaptive_training_and_prediction_with_symptom_signal(tmp_path):
     )
     assert retrained["trained"] is True
     assert (tmp_path / "adaptive.prev.joblib").exists()
+
+
+def test_adaptive_training_succeeds_without_symptom_text(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from ml.adaptive_model import predict_with_adaptive_model, train_adaptive_model
+
+    model_path = tmp_path / "adaptive_notext.joblib"
+    meta_path = tmp_path / "adaptive_notext_meta.json"
+    base_time = datetime(2026, 11, 2, 9, 0, tzinfo=timezone.utc)
+    records = [
+        {
+            "_id": f"notext-{idx}",
+            "doctor_id": "doc-1" if idx % 2 == 0 else "doc-2",
+            "department_id": "dep-1",
+            "visit_type": "appointment",
+            "visit_no": "invalid" if idx == 0 else 1,
+            "status": "COMPLETED",
+            "confirmed_symptom_text": "",
+            "actual_consultation_start_time": base_time + timedelta(hours=idx),
+            "actual_consultation_end_time": base_time + timedelta(hours=idx, minutes=14 if idx % 2 == 0 else 9),
+            "is_synthetic_demo": False,
+        }
+        for idx in range(24)
+    ]
+
+    trained = train_adaptive_model(
+        records,
+        model_path=str(model_path),
+        metadata_path=str(meta_path),
+        min_records=20,
+    )
+    assert trained["trained"] is True
+    pred = predict_with_adaptive_model(
+        model_path,
+        {"doctor_id": "doc-1", "department_id": "dep-1", "confirmed_symptom_text": ""},
+        {},
+    )
+    assert pred is not None
+    assert pred["predicted_duration_min"] >= 1.0

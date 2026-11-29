@@ -5,12 +5,15 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+import time
+import uuid
 from typing import Any
 
 from flask import current_app, has_app_context
 
 from app.config import Config
 from app.db import get_db, is_simulated_outage_active
+from app.socket_events.events import emit_event
 from app.utils.time_utils import utc_now
 from ml.adaptive_model import compute_historical_statistics, predict_with_adaptive_model
 from ml.predict import (
@@ -87,7 +90,7 @@ def get_model_status() -> dict[str, Any]:
             "model_version": bundle["model_version"],
             "trained_at": bundle["trained_at"],
             "artifact_path": artifact_path,
-            "metadata_available": Config.ML_METADATA_PATH.exists(),
+            "metadata_available": Path(metadata_path).exists(),
             "metadata_path": metadata_path,
             "active_strategy": active_strategy,
             "adaptive_model": adaptive_status,
@@ -130,9 +133,13 @@ def run_duration_prediction(
     persist: bool = True,
 ) -> dict[str, Any]:
     """Execute genuine ML inference on the saved HanguData model artifact."""
+    t0 = time.perf_counter()
     result = predict_consultation_duration(features, artifact_path=str(Config.ML_ARTIFACT_PATH))
+    result["inference_latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
     result["prediction_source"] = "ml_model_research"
     result["prediction_label"] = "Pre-trained outpatient ML model (HanguData)"
+    result["artifact_identifier"] = "consultation_duration_model.joblib"
+    result["feature_schema_version"] = "hangu-v1"
     if persist:
         _persist_prediction(appointment_id, patient_id, features, result)
     return result
@@ -146,6 +153,7 @@ def predict_appointment_duration_smart(
     allow_fallback: bool = True,
 ) -> dict[str, Any]:
     """Predict duration via adaptive symptom+doctor model, cold-start historical averages, Hangu model, or safe fallback."""
+    t0 = time.perf_counter()
     if is_simulated_outage_active():
         result = _build_statistical_result(
             Config.DEFAULT_CONSULTATION_DURATION_MIN,
@@ -154,6 +162,7 @@ def predict_appointment_duration_smart(
             version="fallback-outage-resilience",
             model_available=False,
         )
+        result["inference_latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
         if persist:
             _persist_prediction(appointment_id, patient_id, features, result)
         return result
@@ -219,6 +228,8 @@ def predict_appointment_duration_smart(
             result = predict_consultation_duration(features, artifact_path=str(Config.ML_ARTIFACT_PATH))
             result["prediction_source"] = "ml_model_research"
             result["prediction_label"] = "Pre-trained outpatient ML model (HanguData)"
+            result["artifact_identifier"] = "consultation_duration_model.joblib"
+            result["feature_schema_version"] = "hangu-v1"
             result["model_available"] = True
         except ModelUnavailableError as exc:
             if not allow_fallback:
@@ -233,6 +244,7 @@ def predict_appointment_duration_smart(
                 model_available=False,
             )
 
+    result.setdefault("inference_latency_ms", round((time.perf_counter() - t0) * 1000.0, 2))
     if persist:
         _persist_prediction(appointment_id, patient_id, features, result)
     return result
@@ -256,9 +268,81 @@ def _build_statistical_result(
         "trained_at": utc_now().isoformat(),
         "prediction_source": source,
         "prediction_label": label,
+        "artifact_identifier": "statistical_baseline" if source != "fallback_estimate" else "none",
+        "feature_schema_version": "clinic-v1",
         "model_available": model_available,
         "explanation": {"summary": label, "top_factors": []},
     }
+
+
+def record_model_prediction(
+    appointment_id: str | None,
+    patient_id: str | None,
+    features: dict[str, Any],
+    result: dict[str, Any],
+    queue_position: int | None = None,
+    estimated_consultation_start_ist: str | None = None,
+    token_number: int | None = None,
+) -> dict[str, Any]:
+    """Persist an anonymized ML inference record and emit Socket.IO `prediction_created`."""
+    safe_features = {
+        k: v
+        for k, v in features.items()
+        if k not in {"problem_description", "confirmed_symptom_text", "email", "phone"}
+    }
+    safe_features["has_symptom_text"] = bool(
+        features.get("confirmed_symptom_text") or features.get("problem_description")
+    )
+
+    prediction_id = result.get("prediction_id") or f"PRED-{uuid.uuid4().hex[:8].upper()}"
+    result["prediction_id"] = prediction_id
+    src = str(result.get("prediction_source") or "ml_model_research")
+    pred_status = "ml_inference" if src in {"ml_model", "ml_model_research"} else src
+
+    doc = {
+        "prediction_id": prediction_id,
+        "appointment_id": appointment_id,
+        "patient_id": patient_id,
+        "anonymized_patient_ref": f"Token #{token_number}" if token_number else "OPD Visit",
+        "token_number": token_number,
+        "model_name": result.get("model_name"),
+        "model_version": result.get("model_version"),
+        "artifact_identifier": result.get("artifact_identifier")
+        or (
+            "adaptive_consultation_model.joblib"
+            if src == "ml_model"
+            else "consultation_duration_model.joblib"
+        ),
+        "feature_schema_version": result.get("feature_schema_version")
+        or ("adaptive-v1" if src == "ml_model" else "hangu-v1"),
+        "input_features": safe_features,
+        "predicted_duration_min": result["predicted_duration_min"],
+        "lower_bound_min": result["lower_bound_min"],
+        "upper_bound_min": result["upper_bound_min"],
+        "queue_position_at_prediction": queue_position,
+        "estimated_consultation_start_ist": estimated_consultation_start_ist,
+        "prediction_source": src,
+        "prediction_label": result.get("prediction_label"),
+        "prediction_status": pred_status,
+        "inference_latency_ms": float(result.get("inference_latency_ms") or 0.0),
+        "explanation": result.get("explanation"),
+        "created_at": utc_now(),
+    }
+    db = get_db()
+    inserted = db.model_predictions.insert_one(doc)
+    emit_event(
+        "prediction_created",
+        {
+            "id": str(inserted.inserted_id),
+            "prediction_id": prediction_id,
+            "model_name": doc["model_name"],
+            "model_version": doc["model_version"],
+            "predicted_duration_min": doc["predicted_duration_min"],
+            "prediction_source": src,
+            "inference_latency_ms": doc["inference_latency_ms"],
+        },
+    )
+    return doc
 
 
 def _persist_prediction(
@@ -267,29 +351,4 @@ def _persist_prediction(
     features: dict[str, Any],
     result: dict[str, Any],
 ) -> None:
-    # Strip sensitive free-text symptom notes before storing generic prediction audit rows
-    safe_features = {
-        k: v
-        for k, v in features.items()
-        if k not in {"problem_description", "confirmed_symptom_text"}
-    }
-    safe_features["has_symptom_text"] = bool(
-        features.get("confirmed_symptom_text") or features.get("problem_description")
-    )
-    db = get_db()
-    db.model_predictions.insert_one(
-        {
-            "appointment_id": appointment_id,
-            "patient_id": patient_id,
-            "input_features": safe_features,
-            "predicted_duration_min": result["predicted_duration_min"],
-            "lower_bound_min": result["lower_bound_min"],
-            "upper_bound_min": result["upper_bound_min"],
-            "model_name": result.get("model_name"),
-            "model_version": result.get("model_version"),
-            "prediction_source": result.get("prediction_source"),
-            "prediction_label": result.get("prediction_label"),
-            "explanation": result.get("explanation"),
-            "created_at": utc_now(),
-        }
-    )
+    record_model_prediction(appointment_id, patient_id, features, result)

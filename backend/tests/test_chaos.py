@@ -172,3 +172,31 @@ def test_multiple_failures_perfect_storm_pause_resume_recover_and_reset(chaos_cl
     reset_state = reset_res.get_json()["state"]
     assert reset_state["session"]["active_disruption_count"] == 0
     assert reset_state["session"]["outage_mode"] is False
+
+
+def test_chaos_lab_syncs_new_live_bookings_without_token_collisions(chaos_client):
+    a_hdrs = _login(chaos_client, "admin@sanjeevani.demo")
+    init_state = chaos_client.get("/api/chaos/state", headers=a_hdrs).get_json()
+    doc_id = init_state["doctors"][0]["id"]
+
+    # Register & book a brand-new real patient AFTER Chaos Lab has already initialized
+    reg = chaos_client.post(
+        "/api/auth/register",
+        json={"name": "Live Sync Patient", "email": "livesync@sanjeevani.demo", "password": "Password@123"},
+    )
+    assert reg.status_code == 201
+    p_hdrs = {"Authorization": f"Bearer {reg.get_json()['access_token']}"}
+    booked = chaos_client.post(
+        "/api/appointments",
+        json={"doctor_id": doc_id, "slot_label": "11:00 AM", "confirmed_symptom_text": "High fever"},
+        headers=p_hdrs,
+    )
+    assert booked.status_code == 201
+    real_token = booked.get_json()["queue_entry"]["token_number"]
+
+    # Chaos Lab state immediately syncs the new live patient with zero duplicate token numbers
+    synced = chaos_client.get("/api/chaos/state", headers=a_hdrs).get_json()
+    doc_entries = [q for q in synced["queue"] if q["doctor_id"] == doc_id]
+    assert any(q["patient_name"] == "Live Sync Patient" and q["token_number"] == real_token for q in doc_entries)
+    tokens = [q["token_number"] for q in doc_entries]
+    assert len(tokens) == len(set(tokens))

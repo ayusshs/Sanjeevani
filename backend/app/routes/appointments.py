@@ -115,23 +115,34 @@ def create_appointment():
         return jsonify({"error": "doctor_id is required"}), 400
 
     try:
+        travel_val = (
+            float(data["travel_duration_min"])
+            if data.get("travel_duration_min") not in (None, "")
+            else None
+        )
+        buffer_val = (
+            int(data["arrival_buffer_min"])
+            if data.get("arrival_buffer_min") not in (None, "")
+            else None
+        )
+        visit_no_val = (
+            max(1, int(data["visit_no"]))
+            if data.get("visit_no") not in (None, "")
+            else None
+        )
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid numeric booking field"}), 400
+
+    try:
         result = create_appointment_and_enqueue(
             patient_user=user,
             doctor_id=doctor_id,
             visit_type=str(data.get("visit_type") or "appointment"),
             slot_label=str(data.get("slot_label") or "11:30 AM"),
             appointment_date=data.get("appointment_date"),
-            travel_duration_min=(
-                float(data["travel_duration_min"])
-                if data.get("travel_duration_min") is not None
-                else None
-            ),
-            arrival_buffer_min=(
-                int(data["arrival_buffer_min"])
-                if data.get("arrival_buffer_min") is not None
-                else None
-            ),
-            visit_no=int(data["visit_no"]) if data.get("visit_no") is not None else None,
+            travel_duration_min=travel_val,
+            arrival_buffer_min=buffer_val,
+            visit_no=visit_no_val,
             is_primary_cancer=data.get("is_primary_cancer"),
             is_secondary_cancer=data.get("is_secondary_cancer"),
             problem_description=data.get("problem_description"),
@@ -155,7 +166,8 @@ def list_appointments():
     db = get_db()
 
     query: dict = {}
-    if role == "patient":
+    mine_only = str(request.args.get("mine") or "").strip().lower() in {"1", "true", "yes"}
+    if mine_only or role == "patient":
         query["patient_id"] = str(user_id)
     elif role == "doctor" and claims.get("doctor_id"):
         query["doctor_id"] = claims["doctor_id"]
@@ -223,11 +235,17 @@ def update_appointment(appointment_id: str):
     data = request.get_json(silent=True) or {}
     updates: dict = {"updated_at": utc_now()}
     if data.get("travel_duration_min") is not None:
-        travel = max(1.0, float(data["travel_duration_min"]))
+        try:
+            travel = max(1.0, float(data["travel_duration_min"]))
+        except (TypeError, ValueError):
+            return jsonify({"error": "travel_duration_min must be a valid number"}), 400
         updates["travel_duration_min"] = travel
         updates["travel_source"] = str(data.get("travel_source") or "patient_provided")
     if data.get("arrival_buffer_min") is not None:
-        updates["arrival_buffer_min"] = max(0, int(data["arrival_buffer_min"]))
+        try:
+            updates["arrival_buffer_min"] = max(0, int(data["arrival_buffer_min"]))
+        except (TypeError, ValueError):
+            return jsonify({"error": "arrival_buffer_min must be a valid integer"}), 400
     if data.get("confirmed_symptom_text") is not None or data.get("problem_description") is not None:
         from app.services.ml_service import predict_appointment_duration_smart
 

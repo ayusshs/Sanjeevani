@@ -170,7 +170,8 @@ const baseChaosState: ChaosLabState = {
 describe('OPD Chaos Lab Command Center UI', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    localStorage.setItem('sanjeevani_token', 'fake-admin-jwt');
+    sessionStorage.clear();
+    sessionStorage.setItem('sanjeevani_token', 'fake-admin-jwt');
     vi.spyOn(apiModule.authApi, 'me').mockResolvedValue({ user: mockAdmin, doctor: null });
     vi.spyOn(apiModule.directoryApi, 'health').mockResolvedValue({ status: 'ok', demo_mode: true });
     vi.spyOn(apiModule.directoryApi, 'doctors').mockResolvedValue(baseChaosState.doctors);

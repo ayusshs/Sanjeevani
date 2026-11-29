@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -35,6 +35,12 @@ export const PatientHomePage: React.FC = () => {
   const { user, login } = useAuth();
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [selectedApptId, setSelectedApptId] = useState<string>('');
+  const selectedApptIdRef = useRef<string>('');
+  const refreshDebounceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    selectedApptIdRef.current = selectedApptId;
+  }, [selectedApptId]);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -72,7 +78,7 @@ export const PatientHomePage: React.FC = () => {
 
       if (user) {
         const [appts, notifRes] = await Promise.all([
-          appointmentsApi.list(),
+          appointmentsApi.list(true),
           notificationsApi.list(),
         ]);
         setAppointments(appts);
@@ -80,7 +86,7 @@ export const PatientHomePage: React.FC = () => {
         setUnreadCount(notifRes.unread_count || 0);
 
         const preferred =
-          appts.find((a: Appointment) => a.id === selectedApptId) ||
+          appts.find((a: Appointment) => a.id === selectedApptIdRef.current) ||
           appts.find(
             (a: Appointment) =>
               a.queue_entry && !['COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(a.queue_entry.status)
@@ -89,24 +95,65 @@ export const PatientHomePage: React.FC = () => {
         if (preferred?.queue_entry?.travel_duration_min) {
           setManualTravelInput(String(preferred.queue_entry.travel_duration_min));
         }
+      } else {
+        selectedApptIdRef.current = '';
+        setSelectedApptId('');
+        setAppointments([]);
+        setNotifications([]);
+        setUnreadCount(0);
+        setShowBooking(false);
+        setShowTravelOptions(false);
+        setConfirmingCancel(false);
       }
     } catch {
       setApiError('Unable to reach the Sanjeevani server right now. Please try again shortly.');
     } finally {
       setLoading(false);
     }
-  }, [user, selectedApptId]);
+  }, [user]);
 
   useEffect(() => {
-    setLoading(true);
-    loadData();
+    selectedApptIdRef.current = '';
+    Promise.resolve().then(() => {
+      setSelectedApptId('');
+      setAppointments([]);
+      setNotifications([]);
+      setUnreadCount(0);
+      setShowBooking(false);
+      setShowTravelOptions(false);
+      setConfirmingCancel(false);
+    });
+  }, [user?.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) void loadData();
+    });
     const socket = getSocket();
-    const refresh = () => loadData();
-    const onConnect = () => setLiveConnected(true);
+    const refresh = () => {
+      if (refreshDebounceRef.current) window.clearTimeout(refreshDebounceRef.current);
+      refreshDebounceRef.current = window.setTimeout(() => {
+        void loadData();
+      }, 250);
+    };
+    const onConnect = () => {
+      setLiveConnected(true);
+      if (user?.id) {
+        socket.emit('join_user', { user_id: user.id });
+      }
+      refresh();
+    };
     const onDisconnect = () => setLiveConnected(false);
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        void loadData();
+      }
+    };
 
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     const events = [
       'queue_updated',
@@ -119,11 +166,14 @@ export const PatientHomePage: React.FC = () => {
     ];
     events.forEach((ev) => socket.on(ev, refresh));
     return () => {
+      cancelled = true;
+      if (refreshDebounceRef.current) window.clearTimeout(refreshDebounceRef.current);
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       events.forEach((ev) => socket.off(ev, refresh));
     };
-  }, [loadData]);
+  }, [loadData, user?.id]);
 
   const activeAppt =
     appointments.find((a) => a.id === selectedApptId) ||
@@ -467,7 +517,11 @@ export const PatientHomePage: React.FC = () => {
             <BookingFlow
               user={user}
               onCancel={() => setShowBooking(false)}
-              onSuccess={async () => {
+              onSuccess={async (created) => {
+                if (created?.appointment?.id) {
+                  selectedApptIdRef.current = created.appointment.id;
+                  setSelectedApptId(created.appointment.id);
+                }
                 setShowBooking(false);
                 setShowTravelOptions(true);
                 await loadData();

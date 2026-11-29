@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -70,6 +70,8 @@ export const ChaosLabPanel: React.FC = () => {
   const [comparison, setComparison] = useState<ChaosComparisonResult | null>(null);
   const [simMode, setSimMode] = useState<ChaosSimulationMode>('single');
   const [selectedDoctorId, setSelectedDoctorId] = useState<string>('');
+  const selectedDoctorIdRef = useRef<string>('');
+  const socketDebounceRef = useRef<number | null>(null);
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>('doctor_suddenly_unavailable');
   const [paramOverrides, setParamOverrides] = useState<
     Record<string, Record<string, string | number | boolean>>
@@ -82,6 +84,10 @@ export const ChaosLabPanel: React.FC = () => {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  useEffect(() => {
+    selectedDoctorIdRef.current = selectedDoctorId;
+  }, [selectedDoctorId]);
+
   const loadState = useCallback(async () => {
     try {
       const data: ChaosLabState = await chaosApi.getState();
@@ -89,29 +95,56 @@ export const ChaosLabPanel: React.FC = () => {
       if (data.session?.last_comparison) {
         setComparison(data.session.last_comparison);
       }
-      if (!selectedDoctorId && data.doctors.length > 0) {
+      if (!selectedDoctorIdRef.current && data.doctors.length > 0) {
+        selectedDoctorIdRef.current = data.doctors[0].id;
         setSelectedDoctorId(data.doctors[0].id);
       }
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
       setBanner({ type: 'err', text: msg || 'Failed to load OPD Chaos Lab sandbox state.' });
     }
-  }, [selectedDoctorId]);
+  }, []);
 
   useEffect(() => {
-    loadState();
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) void loadState();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadState]);
 
   useEffect(() => {
     const socket = getSocket();
     const onChaosUpdate = () => {
-      loadState();
+      if (socketDebounceRef.current) window.clearTimeout(socketDebounceRef.current);
+      socketDebounceRef.current = window.setTimeout(() => {
+        void loadState();
+      }, 250);
     };
-    socket.on('chaos_lab_updated', onChaosUpdate);
-    socket.on('chaos_queue_updated', onChaosUpdate);
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        void loadState();
+      }
+    };
+    const events = [
+      'chaos_lab_updated',
+      'chaos_queue_updated',
+      'queue_updated',
+      'doctor_status_changed',
+      'doctor_paused',
+      'doctor_resumed',
+      'consultation_started',
+      'consultation_completed',
+      'connect',
+    ];
+    events.forEach((ev) => socket.on(ev, onChaosUpdate));
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      socket.off('chaos_lab_updated', onChaosUpdate);
-      socket.off('chaos_queue_updated', onChaosUpdate);
+      events.forEach((ev) => socket.off(ev, onChaosUpdate));
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (socketDebounceRef.current) window.clearTimeout(socketDebounceRef.current);
     };
   }, [loadState]);
 

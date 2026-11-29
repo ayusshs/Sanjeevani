@@ -27,7 +27,7 @@ interface BrowserSpeechRecognition {
 
 interface BookingFlowProps {
   user: User;
-  onSuccess: () => void;
+  onSuccess: (created?: { appointment?: { id?: string } }) => void | Promise<void>;
   onCancel: () => void;
 }
 
@@ -83,26 +83,30 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ user, onSuccess, onCan
       directoryApi.departments(),
       directoryApi.doctors(),
       appointmentsApi.slots().catch(() => ['09:30 AM', '10:30 AM', '11:30 AM', '12:15 PM']),
-    ]).then(([depts, docs, slotList]) => {
-      setDepartments(depts);
-      setDoctors(docs);
-      setSlots(slotList);
-      if (depts[0]) setDepartmentId(depts[0].id);
-      if (slotList[0]) setSlotLabel(slotList[0]);
-    });
+    ])
+      .then(([depts, docs, slotList]) => {
+        setDepartments(depts);
+        setDoctors(docs);
+        setSlots(slotList);
+        if (depts[0]) setDepartmentId(depts[0].id);
+        if (slotList[0]) setSlotLabel(slotList[0]);
+      })
+      .catch(() => {
+        setError('Could not load departments or doctors from the server.');
+      });
   }, []);
 
-  const deptDoctors = doctors.filter((d) => !departmentId || d.department_id === departmentId);
+  const [todayIst] = useState(() =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
+  );
 
-  useEffect(() => {
-    if (deptDoctors.length > 0 && !deptDoctors.some((d) => d.id === doctorId)) {
-      setDoctorId(deptDoctors[0].id);
-    }
-  }, [departmentId, doctors]);
+  const deptDoctors = doctors.filter((d) => !departmentId || d.department_id === departmentId);
+  const resolvedDoctorId = deptDoctors.some((d) => d.id === doctorId)
+    ? doctorId
+    : (deptDoctors[0]?.id ?? '');
 
   const selectedDept = departments.find((d) => d.id === departmentId);
-  const selectedDoc = doctors.find((d) => d.id === doctorId);
-  const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const selectedDoc = doctors.find((d) => d.id === resolvedDoctorId);
 
   const activeProblemText = (confirmedSymptomText || problemDescription).trim();
 
@@ -121,30 +125,33 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ user, onSuccess, onCan
   }, [audioUrl]);
 
   useEffect(() => {
-    if (step !== 5 || !doctorId) return;
+    if (step !== 5 || !resolvedDoctorId) return;
     let cancelled = false;
-    setLoadingPreview(true);
-    predictionsApi
-      .waitTime({
-        doctor_id: doctorId,
-        visit_type: visitType,
-        visit_no: Math.max(1, visitNo),
-        confirmed_symptom_text: activeProblemText,
-        problem_description: problemDescription.trim(),
-      })
-      .then((res) => {
-        if (!cancelled) setDurationPreview(res);
-      })
-      .catch(() => {
-        if (!cancelled) setDurationPreview(null);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingPreview(false);
-      });
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      setLoadingPreview(true);
+      predictionsApi
+        .waitTime({
+          doctor_id: resolvedDoctorId,
+          visit_type: visitType,
+          visit_no: Math.max(1, visitNo),
+          confirmed_symptom_text: activeProblemText,
+          problem_description: problemDescription.trim(),
+        })
+        .then((res) => {
+          if (!cancelled) setDurationPreview(res);
+        })
+        .catch(() => {
+          if (!cancelled) setDurationPreview(null);
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingPreview(false);
+        });
+    });
     return () => {
       cancelled = true;
     };
-  }, [step, doctorId, visitType, visitNo, activeProblemText, problemDescription]);
+  }, [step, resolvedDoctorId, visitType, visitNo, activeProblemText, problemDescription]);
 
   const handleStartRecording = async () => {
     setAudioError('');
@@ -273,25 +280,38 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ user, onSuccess, onCan
   };
 
   const handleConfirm = async () => {
+    if (!resolvedDoctorId) {
+      setError('Please select a doctor before confirming.');
+      return;
+    }
     setSubmitting(true);
     setError('');
     const finalText = (confirmedSymptomText || problemDescription).trim();
+    const safeVisitNo = Number.isFinite(visitNo) ? Math.max(1, Math.round(visitNo)) : 1;
+    let createdRes: { appointment?: { id?: string } } | undefined;
     try {
-      await appointmentsApi.create({
-        doctor_id: doctorId,
+      createdRes = await appointmentsApi.create({
+        doctor_id: resolvedDoctorId,
         appointment_date: appointmentDate,
         slot_label: slotLabel,
         visit_type: visitType,
-        visit_no: Math.max(1, visitNo),
+        visit_no: safeVisitNo,
         problem_description: problemDescription.trim() || finalText,
         confirmed_symptom_text: finalText,
       });
-      onSuccess();
     } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
-      setError(msg || 'Could not confirm appointment. Please try again.');
-    } finally {
+      const respData = (err as { response?: { data?: { error?: string; msg?: string } } })?.response?.data;
+      const fallbackMsg = err instanceof Error ? err.message : '';
+      setError(respData?.error || respData?.msg || fallbackMsg || 'Could not confirm appointment. Please try again.');
       setSubmitting(false);
+      return;
+    }
+
+    setSubmitting(false);
+    try {
+      await onSuccess(createdRes);
+    } catch {
+      // Appointment already saved; ignore post-confirm list refresh hiccups cleanly
     }
   };
 
@@ -389,7 +409,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ user, onSuccess, onCan
             <label className="block text-sm font-semibold text-slate-900">2. Choose doctor</label>
             <div className="space-y-3">
               {deptDoctors.map((doc) => {
-                const selected = doctorId === doc.id;
+                const selected = resolvedDoctorId === doc.id;
                 return (
                   <button
                     key={doc.id}
@@ -430,7 +450,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ user, onSuccess, onCan
               </button>
               <button
                 type="button"
-                disabled={!doctorId}
+                disabled={!resolvedDoctorId}
                 onClick={() => setStep(3)}
                 className="inline-flex items-center gap-1 px-5 py-2.5 bg-teal-700 text-white rounded-xl text-sm font-semibold hover:bg-teal-800"
               >

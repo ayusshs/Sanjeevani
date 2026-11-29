@@ -59,16 +59,12 @@ export const StaffConsolePage: React.FC<StaffConsolePageProps> = ({ initialTab =
     }
   }, [user]);
 
-  useEffect(() => {
-    if (!selectedDoctorId && doctors.length > 0) {
-      setSelectedDoctorId(doctors[0].id);
-    }
-  }, [doctors, selectedDoctorId]);
-
-  const activeDoctor = doctors.find((d) => d.id === selectedDoctorId);
+  const effectiveDoctorId = selectedDoctorId || doctors[0]?.id || '';
+  const activeDoctor = doctors.find((d) => d.id === effectiveDoctorId);
+  const activeQueue = effectiveDoctorId ? queue.filter((q) => q.doctor_id === effectiveDoctorId) : queue;
   const isStaff = user?.role === 'doctor' || user?.role === 'admin';
   const isPaused = activeDoctor?.status === 'PAUSED' || activeDoctor?.status === 'EMERGENCY';
-  const hasInConsult = queue.some((q) => q.status === 'IN_CONSULTATION');
+  const hasInConsult = activeQueue.some((q) => q.status === 'IN_CONSULTATION');
 
   const handleStaffLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,6 +84,9 @@ export const StaffConsolePage: React.FC<StaffConsolePageProps> = ({ initialTab =
       await fn();
       await refresh();
       setMessage(text);
+    } catch (err: unknown) {
+      const respData = (err as { response?: { data?: { error?: string; msg?: string } } })?.response?.data;
+      setMessage(respData?.error || respData?.msg || 'Action failed. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -212,7 +211,7 @@ export const StaffConsolePage: React.FC<StaffConsolePageProps> = ({ initialTab =
               <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <select
-                    value={selectedDoctorId}
+                    value={effectiveDoctorId}
                     onChange={(e) => setSelectedDoctorId(e.target.value)}
                     className="w-full sm:w-auto text-sm font-semibold text-slate-900 border border-slate-300 rounded-xl px-3 py-2 bg-white"
                   >
@@ -241,7 +240,7 @@ export const StaffConsolePage: React.FC<StaffConsolePageProps> = ({ initialTab =
                     </button>
                   ) : (
                     <button
-                      disabled={busy || queue.length === 0}
+                      disabled={busy || activeQueue.length === 0}
                       onClick={() =>
                         runAction(
                           () => doctorActionsApi.startConsultation(activeDoctor.id),
@@ -364,14 +363,14 @@ export const StaffConsolePage: React.FC<StaffConsolePageProps> = ({ initialTab =
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {queue.length === 0 ? (
+                    {activeQueue.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="px-4 py-8 text-center text-xs text-slate-500">
                           No appointments queued for this doctor today.
                         </td>
                       </tr>
                     ) : (
-                      queue.map((q) => (
+                      activeQueue.map((q) => (
                         <tr key={q.id} className="hover:bg-slate-50/70">
                           <td className="px-4 py-3 font-bold whitespace-nowrap">#{q.token_number}</td>
                           <td className="px-4 py-3">

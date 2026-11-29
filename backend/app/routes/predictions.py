@@ -91,8 +91,17 @@ def predict_wait_time():
     doc_oid = ObjectId(doctor_id) if ObjectId.is_valid(doctor_id) else doctor_id
     doctor = db.doctors.find_one({"_id": doc_oid})
 
+    if data.get("visit_no") is not None:
+        try:
+            visit_no_val = max(1, int(data.get("visit_no")))
+        except (TypeError, ValueError):
+            return jsonify({"error": "visit_no must be a valid integer"}), 400
+    else:
+        visit_no_val = 1
+
     enriched_features = {
         **data,
+        "visit_no": visit_no_val,
         "department_id": data.get("department_id") or (str(doctor["department_id"]) if doctor else ""),
     }
     duration_res = predict_appointment_duration_smart(
@@ -151,19 +160,29 @@ def predict_departure():
     except ValueError:
         return jsonify({"error": "Invalid predicted_consultation_start format"}), 400
 
+    patient_travel: float | None = None
+    if data.get("travel_duration_min") is not None:
+        try:
+            patient_travel = float(data["travel_duration_min"])
+        except (TypeError, ValueError):
+            return jsonify({"error": "travel_duration_min must be a valid number"}), 400
+
+    arrival_buffer: int | None = None
+    if data.get("arrival_buffer_min") is not None:
+        try:
+            arrival_buffer = int(data["arrival_buffer_min"])
+        except (TypeError, ValueError):
+            return jsonify({"error": "arrival_buffer_min must be a valid integer"}), 400
+
     travel = resolve_travel_estimate(
         patient_id=get_jwt_identity(),
-        patient_provided_minutes=(
-            float(data["travel_duration_min"]) if data.get("travel_duration_min") is not None else None
-        ),
+        patient_provided_minutes=patient_travel,
         reference_time=start_dt,
     )
     dep = calculate_departure_recommendation(
         predicted_consultation_start=start_dt,
         travel_duration_min=travel["travel_duration_min"],
-        arrival_buffer_min=(
-            int(data["arrival_buffer_min"]) if data.get("arrival_buffer_min") is not None else None
-        ),
+        arrival_buffer_min=arrival_buffer,
         travel_source=travel["travel_source"],
     )
     return jsonify(dep), 200

@@ -113,7 +113,8 @@ function renderHome() {
 describe('Sanjeevani Patient Home Experience', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    localStorage.setItem('sanjeevani_token', 'fake-jwt');
+    sessionStorage.clear();
+    sessionStorage.setItem('sanjeevani_token', 'fake-jwt');
     vi.spyOn(apiModule.authApi, 'me').mockResolvedValue({ user: mockUser, doctor: null });
     vi.spyOn(apiModule.directoryApi, 'doctors').mockResolvedValue(mockDoctors);
     vi.spyOn(apiModule.directoryApi, 'health').mockResolvedValue({

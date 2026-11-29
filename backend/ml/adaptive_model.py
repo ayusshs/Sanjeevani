@@ -65,13 +65,17 @@ def extract_valid_completed_records(db) -> pd.DataFrame:
         symptom_text = _clean_symptom_text(
             appt.get("confirmed_symptom_text") or appt.get("problem_description") or ""
         )
+        try:
+            visit_no_val = max(1, int(float(appt.get("visit_no") or 1)))
+        except (TypeError, ValueError):
+            visit_no_val = 1
         rows.append(
             {
                 "appointment_id": appt_id,
                 "doctor_id": str(appt.get("doctor_id") or "unknown"),
                 "department_id": str(appt.get("department_id") or "unknown"),
                 "visit_type": str(appt.get("visit_type") or "appointment"),
-                "visit_no": max(1, int(appt.get("visit_no") or 1)),
+                "visit_no": visit_no_val,
                 "symptom_text": symptom_text,
                 "actual_start": start_dt,
                 "duration_min": round(float(duration_min), 2),
@@ -148,14 +152,18 @@ def compute_historical_statistics(db) -> dict[str, Any]:
     return summary
 
 
-def _build_adaptive_preprocessor() -> ColumnTransformer:
-    return ColumnTransformer(
-        transformers=[
+def _build_adaptive_preprocessor(include_text: bool = True) -> ColumnTransformer:
+    transformers: list[tuple[str, Any, Any]] = []
+    if include_text:
+        transformers.append(
             (
                 "text",
                 TfidfVectorizer(max_features=120, ngram_range=(1, 2), min_df=1),
                 "symptom_text",
-            ),
+            )
+        )
+    transformers.extend(
+        [
             (
                 "cat",
                 OneHotEncoder(handle_unknown="ignore"),
@@ -166,9 +174,9 @@ def _build_adaptive_preprocessor() -> ColumnTransformer:
                 Pipeline([("imp", SimpleImputer(strategy="median")), ("sc", StandardScaler())]),
                 ["visit_no", "doctor_hist_avg_min", "dept_hist_avg_min"],
             ),
-        ],
-        remainder="drop",
+        ]
     )
+    return ColumnTransformer(transformers=transformers, remainder="drop")
 
 
 def train_adaptive_model(
@@ -211,16 +219,20 @@ def train_adaptive_model(
     X_train, y_train = train_df[feature_cols], train_df["duration_min"].to_numpy()
     X_val, y_val = val_df[feature_cols], val_df["duration_min"].to_numpy()
 
+    include_text = bool(
+        re.search(r"(?u)\b\w\w+\b", " ".join(train_df["symptom_text"].astype(str).tolist()))
+    )
+
     candidates = {
         "Baseline_Median": Pipeline(
-            [("prep", _build_adaptive_preprocessor()), ("reg", DummyRegressor(strategy="median"))]
+            [("prep", _build_adaptive_preprocessor(include_text)), ("reg", DummyRegressor(strategy="median"))]
         ),
         "Ridge_Text": Pipeline(
-            [("prep", _build_adaptive_preprocessor()), ("reg", Ridge(alpha=5.0, random_state=42))]
+            [("prep", _build_adaptive_preprocessor(include_text)), ("reg", Ridge(alpha=5.0, random_state=42))]
         ),
         "RandomForest_Text": Pipeline(
             [
-                ("prep", _build_adaptive_preprocessor()),
+                ("prep", _build_adaptive_preprocessor(include_text)),
                 (
                     "reg",
                     RandomForestRegressor(

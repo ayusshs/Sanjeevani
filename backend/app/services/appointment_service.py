@@ -10,7 +10,7 @@ from app.config import Config
 from app.db import get_db
 from app.notifications.service import create_notification
 from app.queue_engine.engine import ACTIVE_WAITING_STATUSES, recalculate_doctor_queue
-from app.services.ml_service import predict_appointment_duration_smart
+from app.services.ml_service import predict_appointment_duration_smart, record_model_prediction
 from app.services.travel_service import resolve_travel_estimate
 from app.utils.time_utils import IST, ist_today_str, serialize_doc, utc_now
 
@@ -203,27 +203,6 @@ def create_appointment_and_enqueue(
     appt_doc["_id"] = appt_res.inserted_id
     appt_id = str(appt_res.inserted_id)
 
-    db.model_predictions.insert_one(
-        {
-            "appointment_id": appt_id,
-            "patient_id": patient_id,
-            "input_features": {
-                k: v
-                for k, v in ml_features.items()
-                if k not in {"problem_description", "confirmed_symptom_text"}
-            },
-            "predicted_duration_min": prediction["predicted_duration_min"],
-            "lower_bound_min": prediction["lower_bound_min"],
-            "upper_bound_min": prediction["upper_bound_min"],
-            "model_name": prediction["model_name"],
-            "model_version": prediction["model_version"],
-            "prediction_source": prediction.get("prediction_source"),
-            "prediction_label": prediction.get("prediction_label"),
-            "explanation": prediction["explanation"],
-            "created_at": now,
-        }
-    )
-
     queue_doc = {
         "appointment_id": appt_id,
         "patient_id": patient_id,
@@ -265,6 +244,16 @@ def create_appointment_and_enqueue(
         reason="new_patient_enqueued",
     )
     refreshed_entry = next((q for q in updated_queue if q["id"] == str(q_res.inserted_id)), serialize_doc(queue_doc))
+
+    record_model_prediction(
+        appointment_id=appt_id,
+        patient_id=patient_id,
+        features=ml_features,
+        result=prediction,
+        queue_position=refreshed_entry.get("queue_position"),
+        estimated_consultation_start_ist=refreshed_entry.get("estimated_consultation_start_ist"),
+        token_number=token_num,
+    )
 
     if notify and initial_status not in {"COMPLETED", "CANCELLED"}:
         est_ist = refreshed_entry.get("estimated_consultation_start_ist", slot_label)

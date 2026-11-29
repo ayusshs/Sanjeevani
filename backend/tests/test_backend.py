@@ -418,3 +418,86 @@ def test_cold_start_hierarchy_and_adaptive_retrain_endpoint(client, tmp_path):
     )
     assert pred_res.status_code == 200
     assert pred_res.get_json()["prediction_source"] == "ml_model"
+
+
+def test_invalid_numeric_inputs_return_400_instead_of_500(client):
+    p_login = _login(client, "patient@sanjeevani.demo")
+    p_hdrs = {"Authorization": f"Bearer {p_login['access_token']}"}
+    d_login = _login(client, "doctor.kavita@sanjeevani.demo")
+    d_hdrs = {"Authorization": f"Bearer {d_login['access_token']}"}
+
+    doctors = client.get("/api/doctors").get_json()["doctors"]
+    doc_id = doctors[1]["id"]
+
+    # Create valid appointment to test PATCH numeric validation
+    created = client.post(
+        "/api/appointments",
+        json={"doctor_id": doc_id, "slot_label": "10:00 AM", "visit_no": 1},
+        headers=p_hdrs,
+    )
+    assert created.status_code == 201
+    appt_id = created.get_json()["appointment"]["id"]
+
+    bad_patch = client.patch(
+        f"/api/appointments/{appt_id}",
+        json={"travel_duration_min": "abc"},
+        headers=p_hdrs,
+    )
+    assert bad_patch.status_code == 400
+
+    bad_pause = client.post(
+        f"/api/doctors/{doc_id}/pause",
+        json={"reason": "Meeting", "expected_duration_min": "invalid"},
+        headers=d_hdrs,
+    )
+    assert bad_pause.status_code == 400
+
+    bad_wait = client.post(
+        "/api/predictions/wait-time",
+        json={"doctor_id": doc_id, "visit_no": "NaN-bad"},
+    )
+    assert bad_wait.status_code == 400
+
+    bad_dep = client.post(
+        "/api/predictions/departure-time",
+        json={
+            "predicted_consultation_start": "2026-11-29T10:30:00Z",
+            "arrival_buffer_min": "not-an-int",
+        },
+    )
+    assert bad_dep.status_code == 400
+
+
+def test_different_patient_accounts_get_unique_incrementing_tokens_and_mine_filter(client):
+    doctors = client.get("/api/doctors").get_json()["doctors"]
+    doc_id = doctors[1]["id"]
+
+    reg_a = client.post(
+        "/api/auth/register",
+        json={"name": "Account Alpha", "email": "alpha@sanjeevani.demo", "password": "Password@123"},
+    )
+    reg_b = client.post(
+        "/api/auth/register",
+        json={"name": "Account Beta", "email": "beta@sanjeevani.demo", "password": "Password@123"},
+    )
+    assert reg_a.status_code == 201 and reg_b.status_code == 201
+    hdr_a = {"Authorization": f"Bearer {reg_a.get_json()['access_token']}"}
+    hdr_b = {"Authorization": f"Bearer {reg_b.get_json()['access_token']}"}
+
+    book_a = client.post("/api/appointments", json={"doctor_id": doc_id, "slot_label": "10:00 AM"}, headers=hdr_a)
+    book_b = client.post("/api/appointments", json={"doctor_id": doc_id, "slot_label": "10:30 AM"}, headers=hdr_b)
+    assert book_a.status_code == 201 and book_b.status_code == 201
+    tok_a = book_a.get_json()["queue_entry"]["token_number"]
+    tok_b = book_b.get_json()["queue_entry"]["token_number"]
+    assert tok_b == tok_a + 1
+
+    # Each patient sees only their own booking via ?mine=1
+    mine_a = client.get("/api/appointments?mine=1", headers=hdr_a).get_json()["appointments"]
+    mine_b = client.get("/api/appointments?mine=1", headers=hdr_b).get_json()["appointments"]
+    assert len(mine_a) == 1 and mine_a[0]["token_number"] == tok_a
+    assert len(mine_b) == 1 and mine_b[0]["token_number"] == tok_b
+
+    # Doctor requesting ?mine=1 does NOT receive other patients' bookings on Patient Dashboard
+    d_hdr = {"Authorization": f"Bearer {_login(client, 'doctor.kavita@sanjeevani.demo')['access_token']}"}
+    doc_mine = client.get("/api/appointments?mine=1", headers=d_hdr).get_json()["appointments"]
+    assert doc_mine == []

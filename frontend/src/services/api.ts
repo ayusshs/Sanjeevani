@@ -5,11 +5,11 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 export const api = axios.create({
   baseURL: `${API_BASE_URL}/api`,
   headers: { 'Content-Type': 'application/json' },
-  timeout: 10000,
+  timeout: 30000,
 });
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('sanjeevani_token');
+  const token = sessionStorage.getItem('sanjeevani_token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -36,7 +36,8 @@ export const directoryApi = {
 
 export const appointmentsApi = {
   slots: () => api.get('/appointments/slots').then((r) => r.data.slots),
-  list: () => api.get('/appointments').then((r) => r.data.appointments),
+  list: (mine = false) =>
+    api.get('/appointments', { params: mine ? { mine: 1 } : {} }).then((r) => r.data.appointments),
   create: (payload: Record<string, unknown>) =>
     api.post('/appointments', payload).then((r) => r.data),
   update: (id: string, payload: Record<string, unknown>) =>
@@ -78,6 +79,13 @@ export const chaosApi = {
   resume: () => api.post('/chaos/resume').then((r) => r.data),
   recover: () => api.post('/chaos/recover').then((r) => r.data),
   reset: () => api.post('/chaos/reset').then((r) => r.data),
+};
+
+export const liveSlideApi = {
+  getState: (doctorId?: string) =>
+    api
+      .get('/live-slide/state', { params: doctorId ? { doctor_id: doctorId } : {} })
+      .then((r) => r.data),
 };
 
 export const travelApi = {
