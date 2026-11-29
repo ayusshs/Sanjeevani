@@ -200,3 +200,46 @@ def test_chaos_lab_syncs_new_live_bookings_without_token_collisions(chaos_client
     assert any(q["patient_name"] == "Live Sync Patient" and q["token_number"] == real_token for q in doc_entries)
     tokens = [q["token_number"] for q in doc_entries]
     assert len(tokens) == len(set(tokens))
+
+
+def test_real_mode_has_no_fake_sim_data_and_syncs_tokens_everywhere():
+    from app.config import Config
+    from app.factory import create_app
+
+    class RealModeConfig(Config):
+        DEMO_MODE = False
+        AUTO_BOOTSTRAP_CLINIC = True
+
+    app = create_app(config_class=RealModeConfig, force_mock_db=True, seed_on_start=True)
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        a_hdrs = _login(client, "admin@sanjeevani.demo")
+        empty_chaos = client.get("/api/chaos/state", headers=a_hdrs).get_json()
+        assert empty_chaos["queue"] == []
+        assert empty_chaos["metrics"]["active_patients"] == 0
+
+        doc_id = empty_chaos["doctors"][0]["id"]
+        reg_1 = client.post(
+            "/api/auth/register",
+            json={"name": "Patient One", "email": "p1@sanjeevani.demo", "password": "Password@123"},
+        )
+        reg_2 = client.post(
+            "/api/auth/register",
+            json={"name": "Patient Two", "email": "p2@sanjeevani.demo", "password": "Password@123"},
+        )
+        h1 = {"Authorization": f"Bearer {reg_1.get_json()['access_token']}"}
+        h2 = {"Authorization": f"Bearer {reg_2.get_json()['access_token']}"}
+
+        b1 = client.post("/api/appointments", json={"doctor_id": doc_id, "slot_label": "10:00 AM"}, headers=h1).get_json()
+        b2 = client.post("/api/appointments", json={"doctor_id": doc_id, "slot_label": "10:30 AM"}, headers=h2).get_json()
+        assert b1["queue_entry"]["token_number"] == 1
+        assert b2["queue_entry"]["token_number"] == 2
+
+        # All views reflect the exact same token numbers (1 & 2) with zero fake entries
+        public_q = client.get(f"/api/queue?doctor_id={doc_id}").get_json()["queue"]
+        live_slide = client.get(f"/api/live-slide/state?doctor_id={doc_id}").get_json()
+        chaos_state = client.get("/api/chaos/state", headers=a_hdrs).get_json()
+
+        assert [(q["token_number"], q["patient_name"]) for q in public_q] == [(1, "Patient One"), (2, "Patient Two")]
+        assert [q["token_number"] for q in live_slide["queue_timeline"]] == [1, 2]
+        assert [(q["token_number"], q["patient_name"]) for q in chaos_state["queue"]] == [(1, "Patient One"), (2, "Patient Two")]

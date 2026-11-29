@@ -10,7 +10,7 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from app.auth.decorators import role_required
 from app.db import get_db
-from app.queue_engine.engine import ACTIVE_WAITING_STATUSES, get_doctor_queue
+from app.queue_engine.engine import ACTIVE_WAITING_STATUSES, compute_pause_overhead_minutes, get_doctor_queue
 from app.services.ml_service import (
     get_model_metrics,
     get_model_status,
@@ -127,6 +127,9 @@ def predict_wait_time():
             expected_start = now + timedelta(minutes=rem)
         else:
             expected_start = now
+        pause_overhead = compute_pause_overhead_minutes(doctor or {}, now)
+        if pause_overhead > 0:
+            expected_start += timedelta(minutes=pause_overhead)
 
     wait_minutes = round(max(0.0, (expected_start - now).total_seconds() / 60.0), 1)
     return jsonify(

@@ -89,10 +89,12 @@ export const LiveSlidePage: React.FC = () => {
     const hooks: Array<[string, () => void]> = [
       ['prediction_created', handleEvent('Live ML inference executed')],
       ['queue_updated', handleEvent('Queue wave & departure times recalculated')],
+      ['eta_updated', handleEvent('Patient departure windows updated')],
       ['consultation_started', handleEvent('Doctor started consultation')],
       ['consultation_completed', handleEvent('Consultation completed — actual error updated')],
       ['doctor_paused', handleEvent('Doctor paused — queue horizon shifted')],
       ['doctor_resumed', handleEvent('Doctor resumed OPD')],
+      ['doctor_status_changed', handleEvent('Doctor availability updated')],
     ];
 
     hooks.forEach(([ev, fn]) => socket.on(ev, fn));

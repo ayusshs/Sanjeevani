@@ -132,6 +132,7 @@ export const ChaosLabPanel: React.FC = () => {
       'chaos_lab_updated',
       'chaos_queue_updated',
       'queue_updated',
+      'eta_updated',
       'doctor_status_changed',
       'doctor_paused',
       'doctor_resumed',
@@ -768,7 +769,10 @@ export const ChaosLabPanel: React.FC = () => {
                     {queue.map((entry) => (
                       <tr key={entry.id}>
                         <td className="px-4 py-2.5 font-bold text-white">#{entry.token_number}</td>
-                        <td className="px-4 py-2.5 text-slate-200">{entry.patient_name}</td>
+                        <td className="px-4 py-2.5 text-slate-200">
+                          <div>{entry.patient_name}</div>
+                          <div className="text-[10px] text-slate-400">{entry.doctor_name}</div>
+                        </td>
                         <td className="px-4 py-2.5">
                           <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-slate-200">
                             {entry.status}

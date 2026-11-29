@@ -16,6 +16,7 @@ import uuid
 from typing import Any
 
 from bson import ObjectId
+from flask import current_app, has_app_context
 
 from app.config import Config
 from app.db import get_base_db, simulation_db_context
@@ -179,6 +180,12 @@ class _SimDbProxy:
 
 def _get_sandbox_db() -> _SimDbProxy:
     return _SimDbProxy(get_base_db())
+
+
+def _is_demo_mode() -> bool:
+    return bool(
+        current_app.config.get("DEMO_MODE", Config.DEMO_MODE) if has_app_context() else Config.DEMO_MODE
+    )
 
 
 def _get_session_doc() -> dict[str, Any] | None:
@@ -451,7 +458,7 @@ def reset_chaos_session() -> dict[str, Any]:
         waiting_count = sim_db.queue_entries.count_documents(
             {"appointment_date": today, "status": {"$in": list(ACTIVE_WAITING_STATUSES)}}
         )
-        if doctors_in_sim and waiting_count < 4:
+        if _is_demo_mode() and doctors_in_sim and waiting_count < 4:
             _seed_sandbox_cohort(sim_db, doctors_in_sim)
 
         with simulation_db_context(sim_db, outage_active=False):
@@ -1298,14 +1305,14 @@ def _sync_sandbox_with_live_clinic(
             )
 
         real_waiting_count = sum(1 for q in base_queue if q.get("status") in ACTIVE_WAITING_STATUSES)
-        if real_waiting_count >= 4:
+        if not _is_demo_mode() or real_waiting_count >= 4:
             if sim_db.queue_entries.count_documents(sim_seed_filter) > 0:
                 sim_db.queue_entries.delete_many(sim_seed_filter)
                 sim_db.appointments.delete_many(sim_seed_filter)
                 for d in base_doctors:
                     changed_doctors.add(str(d["_id"]))
         else:
-            # Ensure synthetic baseline cohort exists and never collides with real token numbers
+            # Demo fallback: keep synthetic cohort only in DEMO_MODE when real queue < 4
             sim_doctors = list(sim_db.doctors.find({}))
             if sim_doctors and sim_db.queue_entries.count_documents(
                 {"appointment_date": today, "status": {"$in": list(ACTIVE_WAITING_STATUSES)}}
@@ -1349,15 +1356,17 @@ def _sync_sandbox_with_live_clinic(
                 {"$set": {"baseline_snapshot": _build_snapshot(sim_db), "updated_at": utc_now()}},
             )
     else:
-        # Preserve active disruption state, but append any brand-new real bookings into the active scenario
-        existing_sim_ids = {q["_id"] for q in sim_db.queue_entries.find({"appointment_date": today}, {"_id": 1})}
+        # Preserve active disruption state, while merging new real bookings and live real status completions/cancellations
+        existing_sim_map = {q["_id"]: q for q in sim_db.queue_entries.find({"appointment_date": today})}
+        base_q_ids = {q["_id"] for q in base_queue}
         for appt in base_appts:
             if not sim_db.appointments.find_one({"_id": appt["_id"]}, {"_id": 1}):
                 sim_db.appointments.insert_one(deepcopy(appt))
         for q in base_queue:
-            if q["_id"] not in existing_sim_ids:
+            did = str(q.get("doctor_id"))
+            existing_sim = existing_sim_map.get(q["_id"])
+            if not existing_sim:
                 q_copy = deepcopy(q)
-                did = str(q_copy.get("doctor_id"))
                 colliding = sim_db.queue_entries.find_one(
                     {"doctor_id": did, "appointment_date": today, "token_number": q_copy.get("token_number")}
                 )
@@ -1372,6 +1381,33 @@ def _sync_sandbox_with_live_clinic(
                         q_copy["token_number"] = max_tok + 1
                 sim_db.queue_entries.insert_one(q_copy)
                 changed_doctors.add(did)
+            elif q.get("status") in {"COMPLETED", "CANCELLED", "IN_CONSULTATION", "CHECKED_IN"} and existing_sim.get("status") != q.get("status"):
+                sim_db.queue_entries.update_one(
+                    {"_id": q["_id"]},
+                    {"$set": {"status": q.get("status"), "actual_duration_min": q.get("actual_duration_min"), "consultation_started_at": q.get("consultation_started_at"), "consultation_completed_at": q.get("consultation_completed_at"), "updated_at": q.get("updated_at")}},
+                )
+                changed_doctors.add(did)
+
+        removed_real_qs = list(
+            sim_db.queue_entries.find(
+                {
+                    "appointment_date": today,
+                    "_id": {"$nin": list(base_q_ids)},
+                    "$nor": [{"is_chaos_seed": True}, {"patient_name": {"$regex": r"\(Sim\)$"}}],
+                },
+                {"doctor_id": 1},
+            )
+        )
+        if removed_real_qs:
+            for rq in removed_real_qs:
+                changed_doctors.add(str(rq.get("doctor_id")))
+            sim_db.queue_entries.delete_many(
+                {
+                    "appointment_date": today,
+                    "_id": {"$nin": list(base_q_ids)},
+                    "$nor": [{"is_chaos_seed": True}, {"patient_name": {"$regex": r"\(Sim\)$"}}],
+                }
+            )
 
         if changed_doctors:
             with simulation_db_context(sim_db, outage_active=bool(session.get("outage_mode", False))):
